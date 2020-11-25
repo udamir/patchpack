@@ -1,13 +1,13 @@
-import { check, ISchemaNode, MAP_NODE, ARRAY_NODE, IJsonPatch, TSchemaPatch, IReversibleJsonPatch } from "./common"
+import { check, ISchemaNode, MAP_NODE, ARRAY_NODE, IReversibleJsonPatch } from "./common"
 import { IEncodeContext, Encoder } from "./mxpack/encode"
 import { Schema } from "./schema"
 
 interface INodeContext {
   parent?: ISchemaNode
-  key: number | string
-  index: number
+  key?: number | string
+  index?: number
   updateSchema?: boolean
-  schema: Schema
+  schema?: Schema
 }
 
 interface INodeEncoderContext extends IEncodeContext, INodeContext {}
@@ -34,11 +34,19 @@ export class NodeEncoder extends Encoder<INodeEncoderContext> {
   protected encodeArray(value: any[], context: INodeEncoderContext): number {
     const { schema, parent, key = "", index = -1, updateSchema = true, bytes } = context
 
+    if (!schema) {
+      return super.encodeArray(value, context)
+    }
+
     // get child node
     let node = parent ? schema.getChildNode(parent, key)! : schema.root
 
-    // create schema node
-    node = node || schema.createNode(schema.nextId, parent, ARRAY_NODE, key, index)
+    if (!node && updateSchema) {
+      // create schema node
+      node = node || schema.createNode(schema.nextId, parent, ARRAY_NODE, key, index)
+    }
+
+    check(!node, `Cannot encode value - wrong schema`)
 
     let size = this.encodeArrayHeader(bytes, value.length + 2)
 
@@ -56,14 +64,21 @@ export class NodeEncoder extends Encoder<INodeEncoderContext> {
 
   protected encodeMap(value: any, context: INodeEncoderContext): number {
     const { schema, parent, key = "", index = -1, updateSchema = true, bytes } = context
+
+    if (!schema) {
+      return super.encodeMap(value, context)
+    }
+
     // check value type
     const type = schema.findType(value) || MAP_NODE
 
     // get child node
     let node = parent ? schema.getChildNode(parent, key)! : schema.root
 
-    // create schema node
-    node = node || updateSchema && schema.createNode(schema.nextId, parent, type, key, index)
+    if (!node && updateSchema) {
+      // create schema node
+      node = updateSchema && schema.createNode(schema.nextId, parent, type, key, index)
+    }
     check(!node, `Cannot encode value - node not found on path: ${schema.getNodePath(parent, key)}`)
 
     const keys = Object.keys(value)
@@ -142,17 +157,17 @@ export class NodeEncoder extends Encoder<INodeEncoderContext> {
     // encode op, parentId and index
     size += this.encodeNumber(op, ctx)
     size += this.encodeNumber(parent!.id, ctx)
-    size += this.encodeNumber(index, ctx)
+    size += this.encodeNumber(index!, ctx)
 
-    const node = schema.getChildNode(parent!, key)
+    const node = schema!.getChildNode(parent!, key!)
     if (patch.op !== "remove") {
       if (node && updateSchema) {
-        schema.deleteNode(node)
+        schema!.deleteNode(node)
       }
 
       if (parent!.type === MAP_NODE && patch.op === "add") {
         size += this.encodeArrayHeader(bytes, 2)
-        size += typeof key === "string" ? this.encodeString(key, ctx) : this.encodeNumber(key, ctx)
+        size += typeof key === "string" ? this.encodeString(key, ctx) : this.encodeNumber(key!, ctx)
       }
 
       size += this.encodeAny(patch.value, ctx)
@@ -164,7 +179,7 @@ export class NodeEncoder extends Encoder<INodeEncoderContext> {
 
     // delete node if remove operation
     if (patch.op === "remove" && node && updateSchema) {
-      schema.deleteNode(node)
+      schema!.deleteNode(node)
     }
 
     return this.buildBuffer(bytes, defers, size)

@@ -1,4 +1,6 @@
 'use strict'
+const Buffer = require('buffer').Buffer
+
 // tslint:disable: no-bitwise
 const [TArrayBuffer, TString, TFloat, TBinary] = [-1, -2, -3, -4]
 

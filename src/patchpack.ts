@@ -1,6 +1,7 @@
 import { check, IReversibleJsonPatch, ISchemaNode, MAP_NODE, ARRAY_NODE, TSchemaPatch, Type } from "./common"
 import { NodeEncoder } from "./encoder"
 import * as mxpack from "./mxpack"
+import { Decoder } from "./mxpack"
 import { Schema } from "./schema"
 
 interface INodeDecodeContext {
@@ -23,7 +24,7 @@ export class PatchPack {
     return this.encoder.encodeState(state, this.schema, includeTypes, updateSchema)
   }
 
-  public decodeState<T = any>(buffer: Buffer) {
+  public decodeState(buffer: Buffer) {
     const [encodedNode, types] = mxpack.decode(buffer)
 
     // apply schema types
@@ -143,5 +144,18 @@ export class PatchPack {
     }
 
     return patch
+  }
+
+  public encode(value: any): Buffer {
+    return this.encoder.encode(value)
+  }
+
+  public decode<T = any>(buffer: Buffer): T {
+    const decoder = new Decoder(buffer)
+    const value = decoder.parse()
+    if (decoder.offset !== buffer.length) {
+      throw new Error((buffer.length - decoder.offset) + ' trailing bytes')
+    }
+    return value
   }
 }

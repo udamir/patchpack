@@ -2,6 +2,8 @@
 const DEFAULT_MAX_SIZE = process.env.NOTEPACK_DECODE_KEY_CACHE_MAX_SIZE || 1024
 const DEFAULT_MAX_LENGTH = process.env.NOTEPACK_DECODE_KEY_CACHE_MAX_LENGTH || 16
 
+const Buffer = require('buffer').Buffer
+
 /**
  * Store the buffer-to-string values in a tree
  */
