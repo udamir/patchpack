@@ -2,6 +2,7 @@ export const ARRAY_NODE = -1
 export const MAP_NODE = -2
 
 export type JsonPatchOp = "replace" | "add" | "remove"
+export type Type<T> = new (...args: any[]) => T
 
 export interface IJsonPatch {
   op: JsonPatchOp
@@ -50,4 +51,5 @@ export interface ISchemaType {
   name: string
   index: number
   props: string[]
+  ref?: Type<any>
 }
