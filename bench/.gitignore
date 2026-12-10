@@ -1,0 +1,5 @@
+node_modules/
+.baseline/
+results/*.json
+profiles/
+results/*partial*.md

@@ -5,3 +5,5 @@ dist
 .vuepress
 temp
 coverage
+browser
+.DS_Store

@@ -1,0 +1,4 @@
+allowBuilds:
+  esbuild: true
+  cbor-extract: true
+  msgpackr-extract: true

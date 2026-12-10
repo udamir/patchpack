@@ -1,0 +1,78 @@
+// Public types.
+
+/**
+ * a declared type: its prop names, or a class (named by the class name; its props are the own properties of an
+ * instance made with `new Class()`, without constructor arguments, and its instances get the type by prototype)
+ */
+export type TypeDef = readonly string[] | (new (...args: never[]) => object)
+export type TypeDefs = Readonly<Record<string, TypeDef>>
+
+export interface AddPatch {
+  op: "add"
+  path: string
+  value: unknown
+}
+
+export interface ReplacePatch {
+  op: "replace"
+  path: string
+  value: unknown
+  /** the value before the change; encoded and decoded too */
+  oldValue?: unknown
+}
+
+export interface RemovePatch {
+  op: "remove"
+  path: string
+  /** the value before the change; encoded and decoded too */
+  oldValue?: unknown
+}
+
+/** a JSON Patch (RFC 6902) operation that patchpack encodes */
+export type JsonPatch = AddPatch | ReplacePatch | RemovePatch
+export type JsonPatchOp = JsonPatch["op"]
+
+/**
+ * what the decoding functions accept: a Uint8Array (a Node Buffer too), an ArrayBuffer (a WebSocket with
+ * `binaryType = "arraybuffer"`), a SharedArrayBuffer or a DataView; an Int8Array or Uint8ClampedArray is read as
+ * its bytes
+ */
+export type BinaryInput = Uint8Array | Int8Array | Uint8ClampedArray | ArrayBufferLike | DataView
+
+/** options of `encodeValue` and `decodeValue` */
+export interface ValueOptions {
+  /** declared types: arrays of prop names or classes; objects that fit a type are written without keys */
+  types?: TypeDefs | undefined
+  /** declared value strings, encoded as an index (enum-like values) */
+  strings?: readonly string[] | undefined
+}
+
+export interface DecoderOptions extends ValueOptions {
+  /** generated per-type functions: true, false or "auto" (default: on when `new Function` is allowed) */
+  codegen?: boolean | "auto" | undefined
+}
+
+export interface EncoderOptions extends DecoderOptions {
+  /** session key table capacity, default 4096; 0 = off (the decoder takes it from the snapshot) */
+  maxKeys?: number | undefined
+  /** longest array the encoder accepts, default 2^28 (the decoder is bounded by the message size) */
+  maxArrayLength?: number | undefined
+  /** every patch message carries the session epoch, so a decoder that missed a `reset` throws (one byte) */
+  sessionCheck?: boolean | undefined
+}
+
+export interface SnapshotOptions {
+  /** include the declared types and strings (default true); without them the decoder must declare the same */
+  types?: boolean | undefined
+}
+
+export interface CodecStats {
+  /** live nodes (objects and arrays) in the schema */
+  nodes: number
+  /** free node ids kept for reuse (below the highest id ever used on the encoder, below the highest live id of the snapshot on a decoder that joined late) */
+  freeIds: number
+  /** live entries of the session key table */
+  keys: number
+  /** declared types */
+  types: number
+}
