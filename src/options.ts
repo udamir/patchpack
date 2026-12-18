@@ -1,6 +1,7 @@
 import { MAX_OPTION_VALUE } from "./limits"
 import { codegenAvailable } from "./codegen"
 import { fail } from "./errors"
+import { textDecoder, textEncoder, wellFormed } from "./codec/utf8"
 
 // Validation of constructor options, shared by the encoder and the decoder.
 
@@ -82,7 +83,7 @@ export const stringsOption = (value: unknown): string[] => {
   if (strings === null || !strings.every(isString)) {
     return fail("INVALID_OPTION", "Invalid option strings: an array of strings expected")
   }
-  return strings
+  return strings.map((s) => wellFormed(s) ? s : textDecoder.decode(textEncoder.encode(s)))
 }
 
 const isString = (s: unknown): s is string => typeof s === "string"

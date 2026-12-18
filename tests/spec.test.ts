@@ -1,10 +1,10 @@
-// Golden byte vectors of SPEC.md. Every expected hex is derived from SPEC.md by hand (the comment next to it
+// Golden byte vectors of docs/spec.md. Every expected hex is derived from docs/spec.md by hand (the comment next to it
 // decodes the bytes); a test checks that the encoder writes exactly these bytes and that the decoder reads them
 // back (values compared with toStrictEqual, schemas with compareSchema).
 
-import { describe, test, expect, vi } from "vitest"
+import { describe, test, expect, vi } from "vite-plus/test"
 
-import { PatchEncoder, PatchDecoder, PatchpackError, encodeValue, decodeValue, type JsonPatch, type EncoderOptions } from "../index"
+import { PatchEncoder, PatchDecoder, PatchpackError, encodeValue, decodeValue, type JsonPatch, type EncoderOptions } from "../src/index"
 import { readFileSync } from "node:fs"
 import { MAX_COMPILED_PROPS, MAX_COMPILED_PEER_JSON, MAX_CACHED, MAX_CACHED_PER_TABLE, MAX_CACHED_PER_PEER_TABLE, MAX_CACHED_FOR_PEERS, DEFAULT_MAX_ARRAY_LENGTH, CHUNK } from "../src/limits"
 import { MAX_DEPTH, DEFAULT_MAX_KEYS } from "../src/codec/tags"
@@ -390,7 +390,7 @@ describe("key table: keys of at most 64 UTF-16 units enter", () => {
   })
 })
 
-describe("readme example", () => {
+describe("typed session example", () => {
   const state = {
     clients: {
       "1": { name: "Foo" },
@@ -412,7 +412,7 @@ describe("readme example", () => {
   test("sizes and bytes", () => {
     const encoder = new PatchEncoder({ types })
     const snapshot = encoder.reset(state)
-    // readme: 122 155. f0, flags 81 (1 | 16 | 64), body length 21; 4 types; body: State{ map of 2: "1" Client{"Foo",
+    // The guide shows 122 155. f0, flags 81 (1 | 16 | 64), body length 21; 4 types; body: State{ map of 2: "1" Client{"Foo",
     // absent}, "2" Client{"Baz", "FooBaz"}; array of 2: Object{1, "Foo", absent}, Object{2, "Foo", "Baz"};
     // Foo{false} }; pool of the 8 body strings
     expect([snapshot.length, JSON.stringify(state).length]).toStrictEqual([122, 155])
@@ -424,7 +424,7 @@ describe("readme example", () => {
       + " a0 d2 04 a1 83 c1 04 a1 83 86 b2 a2 01 83 c1 a2 02 83 83 a3 c2"
       + ` ${utf8("1Foo2BazFooBazFooFooBaz")}`))
 
-    // the snapshot is 58 bytes (as in the readme): f0, flags 148 (4 | 16 | 128), body length 21, fingerprint;
+    // the snapshot is 58 bytes (as in the guide): f0, flags 148 (4 | 16 | 128), body length 21, fingerprint;
     // key table: K = 2, R = 1, (0, 2), "1", "2"; body with key references (tokens 1 and 3); pool
     const late = encoder.snapshot(state, { types: false })
     expect(late.length).toBe(58)
@@ -456,13 +456,13 @@ describe("readme example", () => {
     expect(decoder.decode(message1)).toStrictEqual([{ op: "add", path: "/clients/3", value: { name: "FooBaz", info: "test" } }])
     expect(decoder.decode(message2)).toStrictEqual([{ op: "replace", path: "/foo/baz", value: true }])
     expect(decoder.decode(message3)).toStrictEqual([{ op: "replace", path: "/objects/0/name", value: "Bar" }, { op: "remove", path: "/clients/1" }])
-    compareSchema(encoder, decoder, "readme")
+    compareSchema(encoder, decoder, "typed session example")
 
     const typedClient = new PatchDecoder({ types })
     expect(typedClient.decodeState(late)).toStrictEqual(state)
 
-    // the sizes the readme's example prints are these
-    const readme = readFileSync(new URL("../readme.md", import.meta.url), "utf8")
+    // The sizes printed in the typed session example match the encoded bytes.
+    const guide = readFileSync(new URL("../docs/guide.md", import.meta.url), "utf8")
     for (const [logged, printed] of [
       ["snapshot.length, JSON.stringify(state).length", `${snapshot.length} ${JSON.stringify(state).length}`],
       ["encoder.snapshot(state, { types: false }).length", `${late.length}`],
@@ -470,16 +470,15 @@ describe("readme example", () => {
       ["message2.length, JSON.stringify(patch2).length", `${message2.length} ${JSON.stringify(patch2).length}`],
       ["message3.length", `${message3.length}`],
     ]) {
-      expect(readme).toContain(`console.log(${logged})\n// ${printed}\n`)
+      expect(guide).toContain(`console.log(${logged})\n// ${printed}\n`)
     }
   })
 })
 
 describe("the documents name the limits of the code", () => {
-  test("README, SPEC and CHANGELOG numbers are the constants", () => {
-    const readme = readFileSync(new URL("../readme.md", import.meta.url), "utf8")
-    const spec = readFileSync(new URL("../SPEC.md", import.meta.url), "utf8")
-    const changelog = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8")
+  test("API reference and wire format limits match the code", () => {
+    const api = readFileSync(new URL("../docs/api.md", import.meta.url), "utf8")
+    const spec = readFileSync(new URL("../docs/spec.md", import.meta.url), "utf8")
     /** 1024 as "1 024", as the documents write numbers */
     const n = (v: number): string => String(v).replace(/\B(?=(\d{3})+$)/g, " ")
     for (const text of [
@@ -492,118 +491,52 @@ describe("the documents name the limits of the code", () => {
       `nest at most ${MAX_DEPTH} levels deep`,
       `shared ${CHUNK / 1024} KB buffers`,
     ]) {
-      expect(readme).toContain(text)
+      expect(api).toContain(text)
     }
     for (const text of [
       `at most ${MAX_DEPTH} levels deep`,
-      `default ${DEFAULT_MAX_KEYS}`,
-      `at most ${MAX_CACHED_FOR_PEERS} functions, for types of at most ${MAX_COMPILED_PROPS} props that are at most ${n(MAX_COMPILED_PEER_JSON)} characters long as JSON`,
-      `with ${MAX_CACHED_FOR_PEERS} functions of ${MAX_COMPILED_PROPS} props`,
+      `defaults to ${DEFAULT_MAX_KEYS} entries`,
+      `${MAX_CACHED_FOR_PEERS} cached functions across incoming snapshots`,
+      `at most ${MAX_COMPILED_PROPS} fields`,
+      `at most ${MAX_COMPILED_PEER_JSON.toLocaleString("en-US")} characters`,
     ]) {
       expect(spec).toContain(text)
     }
-    for (const text of [
-      `${MAX_CACHED_FOR_PEERS} functions for all snapshots together`,
-      `none for a type whose props are longer than ${n(MAX_COMPILED_PEER_JSON)} characters as JSON`,
-      `nest at most ${MAX_DEPTH} levels deep`,
-    ]) {
-      expect(changelog).toContain(text)
-    }
-    // the bound on what peers' code keeps is the same number in both
-    expect(spec).toContain("at most about 22 MB")
-    expect(changelog).toContain("at most about 22 MB")
   })
 
-  test("the README pins the CDN script to this version; the CHANGELOG's performance numbers are the benchmark's", () => {
-    const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8")
-    const readme = read("../readme.md")
-    const changelog = read("../CHANGELOG.md")
-    const results = read("../bench/RESULTS.md")
-    const { version } = JSON.parse(read("../package.json")) as { version: string }
-    expect(readme).toContain(`https://cdn.jsdelivr.net/npm/patchpack@${version}/browser/patchpack.min.js`)
-    expect([...readme.matchAll(/patchpack@(\d[\w.-]*)/g)].map((m) => m[1])).toStrictEqual([version])
+  test("the guide pins the CDN script to this version", () => {
+    const guide = readFileSync(new URL("../docs/guide.md", import.meta.url), "utf8")
+    const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }
+    expect(guide).toContain(`https://cdn.jsdelivr.net/npm/patchpack@${version}/browser/patchpack.min.js`)
+    expect([...guide.matchAll(/patchpack@(\d[\w.-]*)/g)].map((m) => m[1])).toStrictEqual([version])
+  })
 
-    // the cells of the first table that has the case (patchpack vs colyseus): colyseus, 0.4.2, ratio, current, ratio, then bytes of the three
+  test("the changelog links to a benchmark report with internally consistent figures", () => {
+    const changelog = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8")
+    const results = readFileSync(new URL("../bench/RESULTS.md", import.meta.url), "utf8")
+    expect(changelog).toContain("[Benchmarks](bench/RESULTS.md)")
+
+    // The first table contains colyseus, the previous release, and the current build.
     const cells = (id: string): string[] => {
       const row = results.split("\n").find((l) => l.startsWith(`| ${id} | `))
       expect(row, id).toBeDefined()
       return row!.split("|").slice(2, -1).map((c) => c.trim())
     }
     const scale: Record<string, number> = { ns: 1e-3, "µs": 1, ms: 1e3 }
-    /** a time in µs and how many decimals it was written with, in its unit */
     const time = (text: string): { us: number, unit: string, decimals: number } => {
       const m = /^([\d.]+) (ns|µs|ms)/.exec(text)
       expect(m, text).not.toBeNull()
       return { us: Number(m![1]) * scale[m![2]!]!, unit: m![2]!, decimals: m![1]!.split(".")[1]?.length ?? 0 }
     }
-    /** the changelog's number is the benchmark's, rounded as the changelog writes it */
     const same = (written: string, measured: number, unit: number, decimals: number): void => {
       expect(Number(written), `${written} for ${measured}`).toBe(Number((measured / unit).toFixed(decimals)))
     }
-    const rows: Array<[string, string]> = [
-      ["snapshot encode, 50 users / 1 000 messages", "state/small/encode"],
-      ["snapshot decode, 50 users / 1 000 messages", "state/small/decode"],
-      ["snapshot encode, 100 users / 10 000 messages", "state/large/encode"],
-      ["snapshot decode, 100 users / 10 000 messages", "state/large/decode"],
-      ["primitive patch encode", "stream/primitive/encode"],
-      ["primitive patch decode", "stream/primitive/decode"],
-      ["message push encode, state of 10 000 users and messages", "scale/push/10000/encode"],
-      ["message push decode, state of 10 000 users and messages", "scale/push/10000/decode"],
-    ]
-    const table = (label: string): string[] => {
-      const row = changelog.split("\n").find((l) => l.startsWith(`| ${label} | `))
-      expect(row, label).toBeDefined()
-      return row!.split("|").slice(2, -1).map((c) => c.trim())
-    }
-    for (const [label, id] of rows) {
-      const [base, current] = table(label)
-      const c = cells(id)
-      for (const [written, measured] of [[base!, c[1]!], [current!, c[3]!]] as const) {
-        const w = time(written)
-        same(written.split(" ")[0]!, time(measured).us, scale[w.unit]!, w.decimals)
-      }
-    }
-    const bytes = (text: string): number => Number(text.replace(/[ ,]/g, "").replace("bytes", ""))
-    const [sizeBase, sizeCurrent] = table("snapshot size, 50 users / 1 000 messages")
-    expect([bytes(sizeBase!), bytes(sizeCurrent!)]).toStrictEqual([bytes(cells("state/small/encode")[6]!), bytes(cells("state/small/encode")[7]!)])
-    const [patchBase, patchCurrent] = table("average primitive patch size")
-    expect([bytes(patchBase!), bytes(patchCurrent!)]).toStrictEqual([bytes(cells("stream/primitive/encode")[6]!), bytes(cells("stream/primitive/encode")[7]!)])
-
-    // the bimodal cell: the rounds the changelog names are the ones the benchmark notes give
+    const bytes = (text: string): number => Number(text.replace(/[ ,]/g, ""))
     const rounds = /\(rounds ([\d.]+), ([\d.]+) and ([\d.]+) µs: median ([\d.]+) µs\)/.exec(results)
     expect(rounds).not.toBeNull()
-    const r = rounds!.slice(1, 4).map(Number)
-    expect(changelog).toContain(`${table("snapshot decode, 100 users / 10 000 messages")[1]!.split(" ")[0]} µs (rounds ${Math.min(...r)}–${Math.max(...r)}`)
+    const sortedRounds = rounds!.slice(1, 4).map(Number).sort((a, b) => a - b)
+    expect(Number(rounds![4])).toBe(sortedRounds[1])
     same(rounds![4]!, time(cells("state/large/decode")[3]!).us, 1, 0)
-
-    // the highlights' factors and percentages, from the same cells
-    const ratio = (id: string): number => time(cells(id)[1]!).us / time(cells(id)[3]!).us
-    const factor = (re: RegExp, measured: number): void => {
-      const m = re.exec(changelog)
-      expect(m, String(re)).not.toBeNull()
-      same(m![1]!, measured, 1, m![1]!.split(".")[1]?.length ?? 0)
-    }
-    factor(/a snapshot encodes about ([\d.]+)× faster/, ratio("state/small/encode"))
-    factor(/and decodes about ([\d.]+)× faster, a primitive patch/, ratio("state/small/decode"))
-    factor(/a primitive patch encodes about ([\d.]+)×/, ratio("stream/primitive/encode"))
-    factor(/× and decodes about ([\d.]+)× faster; snapshots/, ratio("stream/primitive/decode"))
-    const smaller = (id: string): number => 100 * (1 - bytes(cells(id)[7]!) / bytes(cells(id)[6]!))
-    factor(/snapshots are about ([\d.]+)% and patches/, smaller("state/small/encode"))
-    factor(/and patches about ([\d.]+)% smaller/, smaller("stream/primitive/encode"))
-
-    // the states the changelog names are the benchmark's
-    const chat = (size: string): string => {
-      const m = new RegExp(`^### ${size}: chat, (\\d+) users / ([\\d ]+) messages$`, "m").exec(results)
-      expect(m, size).not.toBeNull()
-      return `${m![1]} users / ${m![2]} messages`
-    }
-    const small = chat("small")
-    const large = chat("large")
-    expect(rows.map(([label]) => label).filter((label) => label.startsWith("snapshot "))).toStrictEqual([
-      `snapshot encode, ${small}`, `snapshot decode, ${small}`, `snapshot encode, ${large}`, `snapshot decode, ${large}`,
-    ])
-    expect(changelog).toContain(`on a typed chat state (${small.replace(" / ", ", ")}):`)
-    expect(changelog).toContain(`| snapshot size, ${small} |`)
 
     // the hand-written notes: the profiled cells' times, the size differences with colyseus, the bundle's mean
     for (const id of ["state/small/encode", "state/small/decode", "stream/primitive/encode", "stream/primitive/decode"]) {

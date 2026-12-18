@@ -1,5 +1,5 @@
 import { NodeTable, TYPED_NODE, ARRAY_NODE, ABSENT } from "./schema/nodes"
-import type { TypeInfo } from "./schema/types"
+import type { TypeInfo } from "./schema/descriptor"
 import { unescapeKey } from "./schema/pointer"
 import { SCAN_PROPS } from "./limits"
 import { fail } from "./errors"
@@ -40,10 +40,10 @@ export const resolvePath = (t: NodeTable, types: readonly TypeInfo[], path: stri
     const kind = t.kind[node]
     let pos: number
     if (kind === TYPED_NODE) {
-      pos = propOf(types[t.type[node]], path, p, e, tilde)
+      pos = propOf(types[t.type[node]!]!, path, p, e, tilde)
       if (pos < 0 || last && !add && t.kid(node, pos) === ABSENT) { notFound(path) }
     } else if (kind === ARRAY_NODE) {
-      const size = t.size[node]
+      const size = t.size[node]!
       if (last && add && e - p === 1 && path.charCodeAt(p) === DASH) {
         pos = size
       } else {
@@ -83,14 +83,14 @@ const propOf = (type: TypeInfo, path: string, p: number, e: number, tilde: boole
   }
   const len = e - p
   for (let i = 0; i < props.length; i++) {
-    const q = props[i]
+    const q = props[i]!
     if (q.length === len && path.startsWith(q, p)) { return i }
   }
   return -1
 }
 
-/** parses an array index segment: digits without leading zeros; -1 if invalid */
-const parseIndex = (path: string, p: number, e: number): number => {
+/** @internal parses an array index segment: digits without leading zeros; -1 if invalid */
+export const parseIndex = (path: string, p: number, e: number): number => {
   const n = e - p
   if (n === 0 || n > MAX_INDEX_DIGITS) { return -1 }
   let c = path.charCodeAt(p) - 48

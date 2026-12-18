@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config"
+import { defineConfig } from "vite-plus"
 
 export default defineConfig({
   test: {
@@ -7,7 +7,7 @@ export default defineConfig({
     testTimeout: 30000,
     coverage: {
       provider: "v8",
-      include: ["src/**/*.ts", "index.ts"],
+      include: ["src/**/*.ts"],
       reporter: ["text", "html", "lcov"],
       thresholds: {
         statements: 100,

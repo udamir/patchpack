@@ -1,9 +1,9 @@
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from "vite-plus/test"
 import { runInNewContext } from "node:vm"
 import { buildSync } from "esbuild"
 import { options } from "../scripts/build-browser.mjs"
 
-import { PatchEncoder, PatchDecoder, PatchpackError, encodeValue, decodeValue } from "../index"
+import { PatchEncoder, PatchDecoder, PatchpackError, encodeValue, decodeValue } from "../src/index"
 import { bytes, hex, errorOf } from "./helpers"
 
 // Error codes: which code each failure gets.

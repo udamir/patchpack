@@ -1,8 +1,8 @@
-// Boundaries and rules that random tests rarely hit exactly: each test pins one rule of SPEC.md or of the API.
+// Boundaries and rules that random tests rarely hit exactly: each test pins one rule of docs/spec.md or of the API.
 
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from "vite-plus/test"
 
-import { PatchEncoder, PatchDecoder, decodeValue, encodeValue } from "../index"
+import { PatchEncoder, PatchDecoder, decodeValue, encodeValue } from "../src/index"
 import { bytes, hex, compareSchema, keysOf, liveKeys, nodesOf, expectSameStats } from "./helpers"
 
 const h = (s: string): string => s.replace(/\s/g, "")

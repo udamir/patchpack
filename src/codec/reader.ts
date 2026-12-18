@@ -9,7 +9,11 @@ const scratch = new Uint16Array(64)
 const REPLACEMENT = 0xfffd
 const EMPTY = new Uint8Array(0)
 
-/** @internal Byte reader over the caller's bytes (no copy). One per decoder, re-pointed for every message. */
+/**
+ * @internal Byte reader over the caller's bytes (no copy). One per decoder.
+ * Section boundaries are within the input. Reads use need() or compare against
+ * end before indexing, so a valid read always supplies a byte.
+ */
 export class Reader {
   public buf: Uint8Array
   public pos: number
@@ -51,7 +55,7 @@ export class Reader {
 
   public u8 (): number {
     if (this.pos >= this.end) { this.malformed() }
-    return this.buf[this.pos++]
+    return this.buf[this.pos++]!
   }
 
   /** canonical (no trailing zero group) unsigned LEB128 below 2^53: at most 8 bytes, the 8th below 0x10 */
@@ -59,13 +63,13 @@ export class Reader {
     const b = this.buf
     let p = this.pos
     if (p < this.end) {
-      const x = b[p]
+      const x = b[p]!
       if (x < 0x80) { this.pos = p + 1; return x }
     }
     let r = 0
     let mul = 1
     for (let i = 0; i < 8 && p < this.end; i++) {
-      const x = b[p++]
+      const x = b[p++]!
       r += (x & 0x7f) * mul
       if (x < 0x80) {
         if (x === 0 || i === 7 && x > 0x0f) { break }
@@ -86,19 +90,19 @@ export class Reader {
     this.need(4)
     const b = this.buf
     const p = this.pos
-    fb[B0] = b[p]; fb[B1] = b[p + 1]; fb[B2] = b[p + 2]; fb[B3] = b[p + 3]
+    fb[B0] = b[p]!; fb[B1] = b[p + 1]!; fb[B2] = b[p + 2]!; fb[B3] = b[p + 3]!
     this.pos = p + 4
-    return f32[0]
+    return f32[0]!
   }
 
   public float64 (): number {
     this.need(8)
     const b = this.buf
     const p = this.pos
-    fb[A0] = b[p]; fb[A1] = b[p + 1]; fb[A2] = b[p + 2]; fb[A3] = b[p + 3]
-    fb[A4] = b[p + 4]; fb[A5] = b[p + 5]; fb[A6] = b[p + 6]; fb[A7] = b[p + 7]
+    fb[A0] = b[p]!; fb[A1] = b[p + 1]!; fb[A2] = b[p + 2]!; fb[A3] = b[p + 3]!
+    fb[A4] = b[p + 4]!; fb[A5] = b[p + 5]!; fb[A6] = b[p + 6]!; fb[A7] = b[p + 7]!
     this.pos = p + 8
-    return f64[0]
+    return f64[0]!
   }
 
   /** a binary value: a copy, so that it never shares memory with the input */
@@ -154,7 +158,7 @@ export class Reader {
     let p = this.pos
     let k = 0
     while (p < end && k < maxUnits) {
-      const c = b[p++]
+      const c = b[p++]!
       if (c < 0x80) { scratch[k++] = c; continue }
       let need: number
       let cp: number
@@ -174,7 +178,7 @@ export class Reader {
       }
       // continuation bytes; a byte out of range is not consumed (it starts the next sequence)
       for (; need > 0; need--) {
-        const d = p < end ? b[p] : 0
+        const d = p < end ? b[p]! : 0
         if (d < lo || d > hi) { break }
         p++
         cp = (cp << 6) | (d & 0x3f)

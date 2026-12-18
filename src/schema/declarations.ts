@@ -1,5 +1,5 @@
 import { Writer } from "../codec/writer"
-import type { TypeInfo } from "./types"
+import type { TypeInfo } from "./descriptor"
 
 // Snapshot sections for the declared types and strings, and their fingerprint.
 
@@ -42,7 +42,7 @@ export const fingerprint = (types: readonly TypeInfo[], strings: readonly string
   })
   let h = 0x811c9dc5
   for (let i = 0; i < bytes.length; i++) {
-    h = Math.imul(h ^ bytes[i], 0x01000193)
+    h = Math.imul(h ^ bytes[i]!, 0x01000193)
   }
   return h >>> 0
 }

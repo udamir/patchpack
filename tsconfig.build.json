@@ -1,11 +1,12 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "rootDir": "src",
     "noEmit": false,
     "declaration": true,
     "emitDeclarationOnly": true,
     "stripInternal": true,
     "outDir": "dist"
   },
-  "include": ["index.ts", "src/**/*.ts"]
+  "include": ["src/**/*.ts"]
 }

@@ -1,4 +1,4 @@
-/* patchpack@0.5.0 | MIT */
+/* patchpack@1.0.0 | MIT */
 "use strict";
 var patchpack = (() => {
   var __defProp = Object.defineProperty;
@@ -19,13 +19,14 @@ var patchpack = (() => {
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // index.ts
+  // src/index.ts
   var index_exports = {};
   __export(index_exports, {
     PatchDecoder: () => PatchDecoder,
     PatchEncoder: () => PatchEncoder,
     PatchPack: () => PatchPack,
     PatchpackError: () => PatchpackError,
+    applyDecodedPatches: () => applyDecodedPatches,
     decodeValue: () => decodeValue,
     encodeValue: () => encodeValue
   });
@@ -420,13 +421,24 @@ var patchpack = (() => {
       } catch {
         next = allocBytes(need);
       }
-      next.set(this.buf.subarray(this.start, this.pos));
+      if (used > 0) {
+        if (this.buf.length === 0) {
+          fail("UNSUPPORTED", "Cannot encode: the output buffer was transferred during encoding");
+        }
+        next.set(this.buf.subarray(this.start, this.pos));
+      }
       this.buf = next;
       this.pos = used;
       this.start = 0;
     }
     /** returns the bytes written since the last finish as a view, and starts a new message */
     finish() {
+      if (this.pos === this.start) {
+        return new Uint8Array(0);
+      }
+      if (this.buf.length === 0) {
+        fail("UNSUPPORTED", "Cannot encode: the output buffer was transferred during encoding");
+      }
       if (this.buf.length > this.min && this.chunked) {
         const out = allocBytes(this.pos - this.start);
         out.set(this.buf.subarray(this.start, this.pos));
@@ -441,6 +453,9 @@ var patchpack = (() => {
     }
     /** drops the bytes of an unfinished message */
     rewind() {
+      if (this.buf.length === 0) {
+        this.start = 0;
+      }
       this.pos = this.start;
     }
     /** restarts a private writer at offset 0, keeping its buffer unless it is larger than `max` */
@@ -499,6 +514,10 @@ var patchpack = (() => {
     }
     /** a number with the smallest tag that keeps it exact */
     num(v) {
+      if ((v >= 268435456 || v < -268435456) && Math.fround(v) === v) {
+        this.float32(v);
+        return;
+      }
       if ((v | 0) === v) {
         if (v >= 0) {
           if (v <= FIXINT_MAX) {
@@ -525,19 +544,22 @@ var patchpack = (() => {
           this.varint(-v - 1);
         }
       } else if (Math.fround(v) === v) {
-        this.ensure(5);
-        f32[0] = v;
-        const b = this.buf;
-        const p = this.pos;
-        b[p] = FLOAT32;
-        b[p + 1] = fb[B0];
-        b[p + 2] = fb[B1];
-        b[p + 3] = fb[B2];
-        b[p + 4] = fb[B3];
-        this.pos = p + 5;
+        this.float32(v);
       } else {
         this.f64(FLOAT64, v);
       }
+    }
+    float32(v) {
+      this.ensure(5);
+      f32[0] = v;
+      const b = this.buf;
+      const p = this.pos;
+      b[p] = FLOAT32;
+      b[p + 1] = fb[B0];
+      b[p + 2] = fb[B1];
+      b[p + 3] = fb[B2];
+      b[p + 4] = fb[B3];
+      this.pos = p + 5;
     }
     /** tag + float64 */
     f64(tag, v) {
@@ -697,7 +719,7 @@ var patchpack = (() => {
 
   // src/schema/pointer.ts
   var escapeKey = (key) => key.indexOf("~") < 0 && key.indexOf("/") < 0 ? key : key.replace(/~/g, "~0").replace(/\//g, "~1");
-  var unescapeKey = (segment) => /~(?![01])/.test(segment) ? void 0 : segment.replace(/~1/g, "/").replace(/~0/g, "~");
+  var unescapeKey = (segment) => segment.indexOf("~") < 0 ? segment : /~(?![01])/.test(segment) ? void 0 : segment.replace(/~1/g, "/").replace(/~0/g, "~");
 
   // src/schema/nodes.ts
   var MAX_CLOCK = 2147483647;
@@ -718,6 +740,18 @@ var patchpack = (() => {
   var NO_SLOTS = new MapInfo();
   var NodeTable = class {
     constructor(keys, server) {
+      /** Server-side lifetime tokens for prepared fields, allocated only when requested. */
+      this.identities = null;
+      /**
+       * Client path cache: a node's JSON pointer, computed at `pathAt` (a `clock` value). A path changes only when an
+       * array on it shifts positions (a middle insert or remove; map and typed segments are fixed), so a cached path is
+       * valid while no array ancestor has shifted since. `pathElem` is the node on the path (the node itself or an
+       * ancestor) whose parent is the nearest array ancestor (-1: none), and `suffix` the fixed part of the path below
+       * that array's index: a path is rebuilt from the array's path, the element's index and the suffix, so a rebuild
+       * costs the number of arrays on the path, not its depth. The encoder has no path cache (`paths` and `suffix` stay
+       * empty).
+       */
+      this.refs = null;
       this.server = server;
       this.kind = new Uint8Array(64);
       this.type = new Uint16Array(64);
@@ -745,6 +779,7 @@ var patchpack = (() => {
     }
     /** forgets every node; every id ever used is below nextId (a snapshot sets nextId before it creates nodes) */
     clear() {
+      this.identities?.fill(void 0);
       this.kind.fill(0, 0, this.nextId);
       this.kids.fill(null, 0, this.nextId);
       this.maps.fill(null, 0, this.nextId);
@@ -835,7 +870,11 @@ var patchpack = (() => {
     mapOf(id) {
       return this.maps[id];
     }
-    /** child id at a position, -1 if none, ABSENT for an absent prop or map value */
+    /**
+     * Live node IDs refer to initialized rows in every parallel column. A null
+     * children row represents all scalar positions. Callers validate wire slots
+     * or iterate the live row, so indexed reads within it are dense.
+     */
     kid(id, pos) {
       const k = this.kids[id];
       return k === null ? -1 : k[pos];
@@ -887,6 +926,12 @@ var patchpack = (() => {
             }
           }
           this.maps[n] = null;
+        }
+        if (this.identities) {
+          this.identities[n] = void 0;
+        }
+        if (this.refs) {
+          this.refs[n] = void 0;
         }
         this.kind[n] = FREE;
         if (!this.server) {
@@ -1454,11 +1499,40 @@ ${lines().join("\n")}
     if (strings === null || !strings.every(isString)) {
       return fail("INVALID_OPTION", "Invalid option strings: an array of strings expected");
     }
-    return strings;
+    return strings.map((s) => wellFormed(s) ? s : textDecoder.decode(textEncoder.encode(s)));
   };
   var isString = (s) => typeof s === "string";
 
-  // src/schema/types.ts
+  // src/schema/descriptor.ts
+  var TypeInfo = class {
+    constructor(index, name, props, budget) {
+      this.index = index;
+      this.name = name;
+      this.props = props;
+      this.interpreted = props.length > MAX_COMPILED_PROPS || props.indexOf("__proto__") >= 0;
+      this.json = props.indexOf("toJSON") >= 0;
+      this.create = null;
+      this.verify = null;
+      this.decode = null;
+      this.uses = 0;
+      this.plainAt = -1;
+      this.budget = budget;
+      this._esc = null;
+      this._index = null;
+    }
+    /** props escaped as JSON pointer segments */
+    get esc() {
+      return this._esc ?? (this._esc = this.props.map(escapeKey));
+    }
+    get propIndex() {
+      return this._index ?? (this._index = new Map(this.props.map((p, i) => [p, i])));
+    }
+  };
+  var PEER_BUDGET = { left: MAX_CACHED_FOR_PEERS, shared: null };
+  var newBudget = () => ({ left: MAX_CACHED_PER_TABLE, shared: null });
+  var newPeerBudget = () => ({ left: MAX_CACHED_PER_PEER_TABLE, shared: PEER_BUDGET });
+
+  // src/schema/registry.ts
   var K_MAP = -1;
   var K_DATE = -2;
   var K_BINARY = -3;
@@ -1508,33 +1582,6 @@ ${lines().join("\n")}
         return K_MAP;
     }
   };
-  var TypeInfo = class {
-    constructor(index, name, props, budget) {
-      this.index = index;
-      this.name = name;
-      this.props = props;
-      this.interpreted = props.length > MAX_COMPILED_PROPS || props.indexOf("__proto__") >= 0;
-      this.json = props.indexOf("toJSON") >= 0;
-      this.create = null;
-      this.verify = null;
-      this.decode = null;
-      this.uses = 0;
-      this.plainAt = -1;
-      this.budget = budget;
-      this._esc = null;
-      this._index = null;
-    }
-    /** props escaped as JSON pointer segments */
-    get esc() {
-      return this._esc ?? (this._esc = this.props.map(escapeKey));
-    }
-    get propIndex() {
-      return this._index ?? (this._index = new Map(this.props.map((p, i) => [p, i])));
-    }
-  };
-  var PEER_BUDGET = { left: MAX_CACHED_FOR_PEERS, shared: null };
-  var newBudget = () => ({ left: MAX_CACHED_PER_TABLE, shared: null });
-  var newPeerBudget = () => ({ left: MAX_CACHED_PER_PEER_TABLE, shared: PEER_BUDGET });
   var protoKeyValue = (v) => {
     for (let o = v; o !== null; o = protoOf(o)) {
       const d = Object.getOwnPropertyDescriptor(o, "__proto__");
@@ -1605,9 +1652,12 @@ ${lines().join("\n")}
         return hasOwn.call(d, "value") ? typeof d.value === "function" : true;
       }
     }
-    return hasToJSON(proto);
+    return toJSONMethod(proto) !== void 0;
   };
-  var hasToJSON = (v) => isToJSON(v, v.toJSON);
+  var toJSONMethod = (v) => {
+    const method = v.toJSON;
+    return isToJSON(v, method) ? method : void 0;
+  };
   var Shape = class {
     constructor(json) {
       this.next = null;
@@ -1726,27 +1776,30 @@ ${lines().join("\n")}
       this.validated = true;
     }
     /** classifies an object (not an array): type index, K_PARTIAL - type index, or K_MAP / K_DATE / K_BINARY / K_TOJSON */
-    classify(v) {
+    classify(v, json = true) {
       const proto = protoOf(v);
       if (proto === OBJECT_PROTO || proto === null) {
-        return this.byShape(v);
+        return this.byShape(v, json);
       }
       let k = proto === this.lastProto ? this.lastKind : this.protoKind(proto);
       if (k < K_SHAPE) {
         k = this.builtin(v, proto, k);
       }
+      if (k === K_TOJSON && !json) {
+        k = this.ctors.get(proto) ?? K_SHAPE;
+      }
       if (k >= 0) {
         const t = this.types[k];
-        if (t.json && hasToJSON(v)) {
+        if (json && t.json) {
           return K_TOJSON;
         }
         const listed = this.fits(t, v);
         if (listed < 0) {
-          return this.shapeOf(v);
+          return this.shapeOf(v, json);
         }
         return listed === t.props.length ? k : K_PARTIAL - k;
       }
-      return k === K_SHAPE ? this.shapeOf(v) : k;
+      return k === K_SHAPE ? this.shapeOf(v, json) : k;
     }
     /**
      * classifies the result of a toJSON call, which is not asked for toJSON again (rule 2): what classify finds K_TOJSON
@@ -1755,23 +1808,7 @@ ${lines().join("\n")}
      * of its keys, by rules 3 and 4
      */
     classifyResult(v) {
-      const r = this.classify(v);
-      return r === K_TOJSON ? this.withoutJSON(v) : r;
-    }
-    /** rules 3 and 4 for an object that classify found K_TOJSON (rare: not on the paths that classify every object) */
-    withoutJSON(v) {
-      const proto = protoOf(v);
-      const plain = proto === OBJECT_PROTO || proto === null;
-      const k = plain ? void 0 : this.ctors.get(proto);
-      if (k !== void 0) {
-        const listed = this.fits(this.types[k], v);
-        if (listed >= 0) {
-          return listed === this.types[k].props.length ? k : K_PARTIAL - k;
-        }
-      }
-      const keys = forInKeys(v);
-      const r = this.match(keys);
-      return !plain && r >= 0 && keys.length < this.types[r].props.length ? K_PARTIAL - r : r;
+      return this.classify(v, false);
     }
     /** what an object is without its keys: K_DATE, K_BINARY, K_TOJSON, or K_MAP (a container: map or typed) */
     kindOf(v) {
@@ -1784,7 +1821,7 @@ ${lines().join("\n")}
         k = this.builtin(v, proto, k);
       }
       if (k >= 0) {
-        return this.types[k].json && hasToJSON(v) ? K_TOJSON : K_MAP;
+        return this.types[k].json ? K_TOJSON : K_MAP;
       }
       return k === K_DATE || k === K_BINARY || k === K_TOJSON ? k : K_MAP;
     }
@@ -1877,11 +1914,11 @@ ${lines().join("\n")}
      * byShape for an object whose prototype is not Object.prototype or null: partial when its keys miss a prop, which
      * its prototype chain may have (a getter, a method) and property access would read
      */
-    shapeOf(v) {
-      const r = this.byShape(v);
+    shapeOf(v, json) {
+      const r = this.byShape(v, json);
       return r >= 0 && countKeys(v) < this.types[r].props.length ? K_PARTIAL - r : r;
     }
-    byShape(v) {
+    byShape(v, json) {
       if (this.maxProps === 0) {
         return K_MAP;
       }
@@ -1898,7 +1935,7 @@ ${lines().join("\n")}
           i++;
         }
         if (same && i === keys.length) {
-          return this.shapeResult(last, v);
+          return this.shapeResult(last, json);
         }
       }
       let node = this.root;
@@ -1910,7 +1947,7 @@ ${lines().join("\n")}
             return K_MAP;
           }
           if (this.shapes >= MAX_SHAPES) {
-            return this.unshaped(v);
+            return this.unshaped(v, json);
           }
           next = new Shape(node.json || k === "toJSON");
           if (node.next === null) {
@@ -1928,10 +1965,10 @@ ${lines().join("\n")}
         node.keys = keys;
       }
       this.lastShape = node;
-      return this.shapeResult(node, v);
+      return this.shapeResult(node, json);
     }
     /** byShape without the trie (it is full): the same result, from the keys */
-    unshaped(v) {
+    unshaped(v, json) {
       const keys = forInKeys(v);
       const all = this.allProps();
       for (let i = 0; i < keys.length; i++) {
@@ -1939,10 +1976,10 @@ ${lines().join("\n")}
           return K_MAP;
         }
       }
-      return keys.indexOf("toJSON") >= 0 && hasToJSON(v) ? K_TOJSON : this.match(keys);
+      return json && keys.includes("toJSON") ? K_TOJSON : this.match(keys);
     }
-    shapeResult(node, v) {
-      return node.json && hasToJSON(v) ? K_TOJSON : node.result;
+    shapeResult(node, json) {
+      return json && node.json ? K_TOJSON : node.result;
     }
     allProps() {
       if (this.props === null) {
@@ -2334,7 +2371,7 @@ ${lines().join("\n")}
     }
   };
 
-  // src/snapshot.ts
+  // src/snapshot/writer.ts
   var writeIdRuns = (w, runs, n) => {
     w.varint(n);
     let prev = 0;
@@ -2466,8 +2503,8 @@ ${lines().join("\n")}
   var poolTooLong = (pooled, more) => fail("LIMIT", `Cannot encode snapshot: its strings and map keys total ${pooled + more} UTF-16 units, more than this engine's longest string`);
   var bigintUnsupported = () => fail("UNSUPPORTED", "Cannot encode value: bigint is not supported");
   var jsonOf = (v) => {
-    const f = v.toJSON;
-    return isToJSON(v, f) ? f.call(v) : v;
+    const method = toJSONMethod(v);
+    return method === void 0 ? v : Reflect.apply(method, v, []);
   };
   var valueAt = (v, key) => v[key];
   var binaryBytes = (v) => {
@@ -2524,9 +2561,9 @@ ${lines().join("\n")}
     // ------------------------------------------------------------------ public API
     /** starts a new session: rebuilds the schema from `state` and returns its snapshot (clears poisoning) */
     reset(state, options) {
-      const withTypes = snapshotTypes(options);
       this.enter("reset", false);
       try {
+        const withTypes = snapshotTypes(options);
         this.poisoned = true;
         this.nodes.clear();
         this.hasState = true;
@@ -2555,9 +2592,9 @@ ${lines().join("\n")}
       if (!this.hasState) {
         return this.reset(state, options);
       }
-      const withTypes = snapshotTypes(options);
       this.enter("encode snapshot", true);
       try {
+        const withTypes = snapshotTypes(options);
         this.body.reset(MAX_RETAINED_WRITER);
         this.toPool = true;
         this.nRuns = 0;
@@ -2573,6 +2610,134 @@ ${lines().join("\n")}
         this.active = false;
       }
     }
+    /**
+     * Resolve a typed scalar slot once. The handle follows this object if an array
+     * ancestor shifts. Removing the object or resetting the encoder invalidates it.
+     * Dynamic map slots and container-valued fields use ordinary JSON Patch.
+     */
+    prepareField(path) {
+      this.checkPreparation();
+      if (typeof path !== "string") {
+        fail("BAD_PATH", "Cannot prepare a field: path must be a string");
+      }
+      const t = this.nodes;
+      if (t.root < 0) {
+        fail("BAD_PATH", "Cannot prepare a field on a scalar root");
+      }
+      const r = this.resolved;
+      resolvePath(t, this.types, path, false, r);
+      if (t.kind[r.parent] !== TYPED_NODE || t.kid(r.parent, r.pos) !== -1) {
+        return void 0;
+      }
+      return this.registerPreparedField(this.addressOf(r.parent), r.pos);
+    }
+    /** Resolve the parent once when preparing several fields on the same typed object. */
+    prepareObject(path) {
+      this.checkPreparation();
+      if (typeof path !== "string") {
+        fail("BAD_PATH", "Cannot prepare an object: path must be a string");
+      }
+      const t = this.nodes;
+      if (t.root < 0) {
+        return void 0;
+      }
+      let parent = t.root;
+      if (path !== "") {
+        const r = this.resolved;
+        resolvePath(t, this.types, path, false, r);
+        parent = t.kid(r.parent, r.pos);
+      }
+      if (parent < 0 || t.kind[parent] !== TYPED_NODE) {
+        return void 0;
+      }
+      const object = {};
+      const handles = this.objectHandles ?? (this.objectHandles = /* @__PURE__ */ new WeakMap());
+      handles.set(object, this.addressOf(parent));
+      return object;
+    }
+    /** Prepare a present scalar by unescaped field name without traversing its parent path again. */
+    prepareObjectField(object, key) {
+      this.checkPreparation();
+      const address = this.objectHandles?.get(object);
+      const t = this.nodes;
+      if (!address || t.identities?.[address.parent] !== address.identity) {
+        fail("BAD_PATH", "Cannot prepare a field: stale or foreign object");
+      }
+      const pos = this.types[t.type[address.parent]].propIndex.get(key);
+      if (pos === void 0 || t.kid(address.parent, pos) !== -1) {
+        return void 0;
+      }
+      return this.registerPreparedField(address, pos);
+    }
+    checkPreparation() {
+      if (this.active || this.values > 0) {
+        this.enter("prepare field", true);
+      }
+      if (!this.hasState || this.poisoned) {
+        fail("POISONED", "Cannot prepare a field without a healthy session");
+      }
+    }
+    addressOf(parent) {
+      var _a;
+      const identities = (_a = this.nodes).identities ?? (_a.identities = []);
+      return { identity: identities[parent] ?? (identities[parent] = {}), parent };
+    }
+    registerPreparedField(address, pos) {
+      const field = {};
+      const handles = this.handles ?? (this.handles = /* @__PURE__ */ new WeakMap());
+      handles.set(field, { identity: address.identity, parent: address.parent, pos });
+      return field;
+    }
+    /** Encode ordinary patches and handle-based scalar replacements in input order. */
+    encodePrepared(patches) {
+      this.enter("encode prepared patch", true);
+      const w = acquireWriter();
+      try {
+        if (!this.hasState) {
+          fail("POISONED", "Cannot encode patch: no session (call reset(state) first)");
+        }
+        this.lastParent = -1;
+        if (this.sessionCheck) {
+          w.u8(this.epoch & EPOCH_MASK);
+        }
+        for (let i = 0; i < patches.length; i++) {
+          const patch = patches[i];
+          if (typeof patch === "object" && patch !== null && "field" in patch) {
+            this.replacePrepared(w, patch);
+          } else {
+            this.op(w, patch);
+          }
+        }
+        const out = w.finish();
+        this.poisoned = false;
+        return out;
+      } finally {
+        releaseWriter();
+        this.active = false;
+      }
+    }
+    replacePrepared(w, patch) {
+      const field = this.handles?.get(patch.field);
+      const t = this.nodes;
+      if (!field || t.identities?.[field.parent] !== field.identity || t.kid(field.parent, field.pos) !== -1) {
+        fail("BAD_PATH", "Cannot encode prepared patch: stale, foreign or non-scalar field");
+      }
+      const { parent, pos } = field;
+      const value = patch.value;
+      const kind = typeof value;
+      if (value !== null && kind !== "number" && kind !== "string" && kind !== "boolean") {
+        fail("UNSUPPORTED", "Prepared replacements require a defined scalar");
+      }
+      this.writePatchHeader(w, OP_REPLACE, parent, pos);
+      this.poisoned = true;
+      if (typeof value === "number") {
+        w.num(value);
+      } else if (typeof value === "string") {
+        this.string(w, value);
+      } else {
+        w.u8(value === null ? NULL : value ? TRUE : FALSE);
+      }
+    }
     /** encodes one patch or a batch into one message and applies it to the schema */
     encode(patch) {
       this.enter("encode patch", true);
@@ -2580,9 +2745,6 @@ ${lines().join("\n")}
       try {
         if (!this.hasState) {
           fail("POISONED", "Cannot encode patch: no session (call reset(state) first)");
-        }
-        if (this.nodes.root < 0) {
-          fail("BAD_PATH", "Cannot encode patch: the state is not an object or array");
         }
         this.lastParent = -1;
         if (this.sessionCheck) {
@@ -2638,7 +2800,24 @@ ${lines().join("\n")}
       this.active = true;
     }
     // ------------------------------------------------------------------ patches
+    writePatchHeader(w, code, parent, pos) {
+      const idx = pos < INDEX_ESCAPE ? pos : INDEX_ESCAPE;
+      w.ensure(11);
+      if (parent === this.lastParent) {
+        w.buf[w.pos++] = code << OP_SHIFT | SAME_PARENT | idx;
+      } else {
+        w.buf[w.pos++] = code << OP_SHIFT | idx;
+        w.varint(parent);
+        this.lastParent = parent;
+      }
+      if (idx === INDEX_ESCAPE) {
+        w.varint(pos - INDEX_ESCAPE);
+      }
+    }
     op(w, patch) {
+      if (this.nodes.root < 0) {
+        fail("BAD_PATH", "Cannot encode patch: the state is not an object or array");
+      }
       if (typeof patch !== "object" || patch === null) {
         fail("UNSUPPORTED", "Cannot encode patch: a patch must be an object");
       }
@@ -2667,18 +2846,7 @@ ${lines().join("\n")}
       const value = base === OP_REMOVE ? void 0 : patch.value;
       const withOld = oldValue !== void 0;
       const code = pos < 0 ? OP_ADD_KEY : withOld ? base + OP_OLD_OFFSET : base;
-      const idx = pos < 0 ? 0 : pos < INDEX_ESCAPE ? pos : INDEX_ESCAPE;
-      w.ensure(11);
-      if (parent === this.lastParent) {
-        w.buf[w.pos++] = code << OP_SHIFT | SAME_PARENT | idx;
-      } else {
-        w.buf[w.pos++] = code << OP_SHIFT | idx;
-        w.varint(parent);
-        this.lastParent = parent;
-      }
-      if (idx === INDEX_ESCAPE) {
-        w.varint(pos - INDEX_ESCAPE);
-      }
+      this.writePatchHeader(w, code, parent, pos < 0 ? 0 : pos);
       this.poisoned = true;
       if (pos < 0) {
         const key = r.key;
@@ -2916,9 +3084,12 @@ ${lines().join("\n")}
     /** `json`: an own toJSON method is called (false for the result of a toJSON call) */
     createMap(w, v, parent, pos, json) {
       const c = keyCount(v);
-      if (c & TOJSON_KEY && json && hasToJSON(v)) {
-        this.createJSON(w, jsonOf(v), parent, pos);
-        return;
+      if (c & TOJSON_KEY && json) {
+        const method = toJSONMethod(v);
+        if (method !== void 0) {
+          this.createJSON(w, Reflect.apply(method, v, []), parent, pos);
+          return;
+        }
       }
       const n = countOf(c);
       const t = this.nodes;
@@ -3049,15 +3220,21 @@ ${lines().join("\n")}
         }
         return;
       }
-      const c = keyCount(v);
-      if (json && c & TOJSON_KEY && hasToJSON(v)) {
-        this.verifyJSON(w, jsonOf(v), id, parent, pos);
-        return;
+      const keys = /* @__PURE__ */ new Set();
+      for (const key in v) {
+        keys.add(key);
+      }
+      if (json && keys.has("toJSON")) {
+        const method = toJSONMethod(v);
+        if (method !== void 0) {
+          this.verifyJSON(w, Reflect.apply(method, v, []), id, parent, pos);
+          return;
+        }
       }
       if (id < 0 || t.kind[id] !== MAP_NODE) {
         this.mismatch(parent, pos);
       }
-      this.verifyMap(w, v, id, countOf(c));
+      this.verifyMap(w, v, id, keys);
     }
     /** a typed object's props by property access, by generated code once the type is used enough */
     verifyProps(w, type, v, id) {
@@ -3088,9 +3265,12 @@ ${lines().join("\n")}
           extra = true;
         }
       }
-      if (json && toJSON && hasToJSON(v)) {
-        this.verifyJSON(w, jsonOf(v), id, parent, pos);
-        return;
+      if (json && toJSON) {
+        const method = toJSONMethod(v);
+        if (method !== void 0) {
+          this.verifyJSON(w, Reflect.apply(method, v, []), id, parent, pos);
+          return;
+        }
       }
       this.run(id);
       if (n === type.props.length && !extra || plainProto(v)) {
@@ -3119,7 +3299,7 @@ ${lines().join("\n")}
         }
       }
     }
-    verifyMap(w, v, id, n) {
+    verifyMap(w, v, id, suppliedKeys) {
       const t = this.nodes;
       const m = t.mapOf(id);
       const keys = m.keys;
@@ -3127,7 +3307,6 @@ ${lines().join("\n")}
       const kids = t.kids[id];
       this.run(id);
       w.header(FIXMAP, MAP, keys.length);
-      let present = 0;
       for (let s = 0; s < keys.length; s++) {
         const key = keys[s];
         if (key === void 0) {
@@ -3139,17 +3318,12 @@ ${lines().join("\n")}
         } else {
           this.literalKey(w, key);
         }
-        const x = key === "__proto__" ? protoKeyValue(v) : valueAt(v, key);
-        if (x !== void 0) {
-          present++;
-        }
+        const x = suppliedKeys.delete(key) ? valueAt(v, key) : void 0;
         this.verify(w, x, kids === null ? -1 : kids[s], id, s);
       }
-      if (present !== n) {
-        for (const k in v) {
-          if (!dropped(valueAt(v, k)) && t.slotOf(id, k) < 0) {
-            fail("OUT_OF_SYNC", `Cannot encode snapshot: key "${k}" is not in the schema on path ${this.pathTo(t.parent[id], t.pos[id])} (pass the state the encoded patches produced)`);
-          }
+      for (const k of suppliedKeys) {
+        if (!dropped(valueAt(v, k))) {
+          fail("OUT_OF_SYNC", `Cannot encode snapshot: key "${k}" is not in the schema on path ${this.pathTo(t.parent[id], t.pos[id])} (pass the state the encoded patches produced)`);
         }
       }
     }
@@ -3261,9 +3435,12 @@ ${lines().join("\n")}
     }
     detachedMap(w, v, json) {
       const c = keyCount(v);
-      if (c & TOJSON_KEY && json && hasToJSON(v)) {
-        this.detachedJSON(w, jsonOf(v));
-        return;
+      if (c & TOJSON_KEY && json) {
+        const method = toJSONMethod(v);
+        if (method !== void 0) {
+          this.detachedJSON(w, Reflect.apply(method, v, []));
+          return;
+        }
       }
       const n = countOf(c);
       if (++this.depth > MAX_DEPTH) {
@@ -3375,203 +3552,18 @@ ${lines().join("\n")}
     }
   };
 
-  // src/decoder.ts
-  var OBJECT_PROTO2 = Object.prototype;
-  var hasOwn2 = OBJECT_PROTO2.hasOwnProperty;
-  var define = (target, key, value) => {
-    Object.defineProperty(target, key, { __proto__: null, value, enumerable: true, writable: true, configurable: true });
-  };
-  var readOnly = (key) => {
-    const d = Object.getOwnPropertyDescriptor(OBJECT_PROTO2, key);
-    if (d === void 0) {
-      return false;
-    }
-    return hasOwn2.call(d, "value") ? d.writable === false : d.set === void 0;
-  };
-  var setProp = function(target, key, value) {
-    "use strict";
-    if (key === "__proto__") {
-      define(target, key, value);
-    } else {
-      if (checked && key in OBJECT_PROTO2) {
-        newCall();
-      }
-      try {
-        target[key] = value;
-      } catch (e) {
-        if (!readOnly(key)) {
-          throw e;
-        }
-        define(target, key, value);
-      }
-    }
-  };
-  var setTypedProp = (target, key, value) => {
-    if (key in target) {
-      define(target, key, value);
-    } else {
-      target[key] = value;
-    }
-  };
-  var call = 0;
-  var checked = false;
-  var newCall = () => {
-    if (checked) {
-      checked = false;
-      call++;
-    }
-  };
-  var plainProps = (type) => {
-    if (type.plainAt === call) {
-      return true;
-    }
-    const props = type.props;
-    for (let i = 0; i < props.length; i++) {
-      if (props[i] in OBJECT_PROTO2) {
-        return false;
-      }
-    }
-    type.plainAt = call;
-    checked = true;
-    return true;
-  };
+  // src/snapshot/reader.ts
   var ALL_FLAGS = F_TYPES | F_STRINGS | F_KEYS | F_IDS | F_POOL | F_MAXKEYS | F_ADDKEYS | F_FINGERPRINT | F_EPOCH;
   var NO_TYPES = [];
   var NO_STRINGS = [];
-  var PatchDecoder = class {
-    constructor(options, registry) {
-      const o = optionsObject(options, DECODER_OPTIONS);
-      this.reader = new Reader();
-      this.keys = new KeyTable();
-      this.nodes = new NodeTable(this.keys, false);
-      const types = registry ?? TypeRegistry.from(o["types"]);
-      types.validate();
-      this.ownTypes = types.types;
-      this.types = this.ownTypes;
-      this.ownStrings = stringsOption(o["strings"]);
-      this.strings = this.ownStrings;
+  var SnapshotReader = class {
+    constructor(reader, ownTypes, ownStrings) {
+      this.reader = reader;
+      this.ownTypes = ownTypes;
+      this.ownStrings = ownStrings;
       this.ownFingerprint = -1;
-      this.codegen = codegenOption(o["codegen"]);
       this.lastTypeBytes = null;
-      this.lastTypes = this.ownTypes;
-      this.inSnapshot = false;
-      this.patchKeys = false;
-      this.ids = null;
-      this.idRun = 0;
-      this.idNext = 0;
-      this.idLeft = 0;
-      this.lastKeyId = -1;
-      this.poisoned = true;
-      this.hasSession = false;
-      this.inValue = false;
-      this.lastParent = -1;
-      this.epoch = -1;
-      this.depth = 0;
-      this.active = false;
-    }
-    /** the start of a decoding call: none of this decoder may be running (a setter on Object.prototype may call one) */
-    enter(what) {
-      if (this.active) {
-        fail("REENTRANT", `Cannot decode ${what}: decodeState, decode or decodeValue of this decoder is running (called from a setter on Object.prototype)`);
-      }
-      this.active = true;
-    }
-    /** the end of a call: the input is not kept (it may be a large receive buffer), and a type's check lasts one call */
-    end(r) {
-      this.active = false;
-      r.release();
-      newCall();
-    }
-    /** @internal a decoding call is running on this decoder (the value functions then decode with another one) */
-    get busy() {
-      return this.active;
-    }
-    get stats() {
-      return { nodes: this.nodes.live, freeIds: this.nodes.heap.n, keys: this.keys.count, types: this.types.length };
-    }
-    // ------------------------------------------------------------------ snapshot
-    /**
-     * Decodes a snapshot: returns the state and replaces the schema. `T` is not checked (the state is whatever
-     * the encoder sent). A snapshot that fails before its body leaves the decoder as it was.
-     */
-    decodeState(input) {
-      this.enter("state");
-      const r = this.reader;
-      try {
-        const snapshot = inputBytes(input, "state");
-        r.what = "state";
-        this.nodes.what = "decode state";
-        return this.readState(snapshot, snapshot.length);
-      } finally {
-        this.end(r);
-      }
-    }
-    readState(snapshot, end) {
-      const r = this.reader;
-      r.init(snapshot, 0, end);
-      const h = this.readHeader(snapshot, end);
-      const keySection = h.flags & F_KEYS ? this.readKeySection(h.maxKeys, end) : null;
-      const bodyStart = r.pos;
-      const sections = h.flags & (F_IDS | F_POOL);
-      const bodyEnd = sections ? bodyStart + h.bodyLength : end;
-      const poolStart = sections === (F_IDS | F_POOL) ? bodyEnd + h.trailerLength : h.flags & F_IDS ? end : bodyEnd;
-      if (bodyEnd > end || poolStart > end) {
-        r.malformed();
-      }
-      const trailer = h.flags & F_IDS ? this.readIdTrailer(snapshot, bodyEnd, poolStart, bodyEnd - bodyStart, end) : null;
-      this.poisoned = true;
-      this.hasSession = true;
-      const t = this.nodes;
-      const keys = this.keys;
-      t.clear();
-      this.types = h.types;
-      this.strings = h.strings;
-      this.epoch = h.epoch;
-      keys.max = h.maxKeys;
-      if (keySection !== null) {
-        for (let i = 0; i < keySection.ids.length; i++) {
-          keys.set(keySection.ids[i], keySection.strings[i]);
-        }
-        keys.nextId = keySection.end;
-      }
-      if (trailer !== null) {
-        t.reserve(trailer.nextId);
-        t.nextId = trailer.nextId;
-        this.ids = trailer.runs;
-        this.idRun = 0;
-        this.idLeft = 0;
-      }
-      let state;
-      try {
-        r.init(snapshot, bodyStart, bodyEnd);
-        if (h.flags & F_POOL) {
-          r.pool = decodeUtf8(snapshot, poolStart, end);
-        }
-        this.inSnapshot = true;
-        this.patchKeys = (h.flags & F_ADDKEYS) !== 0;
-        state = this.readValue(-1, 0);
-        if (r.pos !== bodyEnd) {
-          this.trailing(bodyEnd - r.pos);
-        }
-        if (r.poolPos !== r.pool.length) {
-          r.malformed();
-        }
-        if (trailer !== null) {
-          if (this.idLeft !== 0 || this.idRun !== trailer.runs.length / 2) {
-            r.malformed();
-          }
-          t.rebuildFree();
-        }
-        if (!keys.rebuildFree()) {
-          r.malformed();
-        }
-      } finally {
-        this.inSnapshot = false;
-        this.ids = null;
-        r.pool = "";
-      }
-      this.poisoned = false;
-      return state;
+      this.lastTypes = [];
     }
     readHeader(snapshot, length) {
       const r = this.reader;
@@ -3730,9 +3722,311 @@ ${lines().join("\n")}
       }
       return r.malformed();
     }
+  };
+
+  // src/codec/properties.ts
+  var define = (target, key, value) => {
+    Object.defineProperty(target, key, { __proto__: null, value, enumerable: true, writable: true, configurable: true });
+  };
+
+  // src/replay/bound.ts
+  var recordBoundChange = (changes, target, key) => {
+    if (changes) {
+      changes.targets.push(target);
+      changes.keys.push(key);
+    }
+  };
+  var notifyBoundChanges = (changes, listener) => {
+    let firstError;
+    for (let i = 0; i < changes.targets.length; i++) {
+      try {
+        listener(changes.targets[i], changes.keys[i]);
+      } catch (value) {
+        firstError ?? (firstError = { value });
+      }
+    }
+    if (firstError) {
+      throw firstError.value;
+    }
+  };
+  function writeBound(target, key, op, value, changes) {
+    if (typeof key === "number") {
+      const array = target;
+      if (op === OP_ADD) {
+        array.splice(key, 0, value);
+      } else if (op === OP_REMOVE) {
+        array.splice(key, 1);
+      } else {
+        array[key] = value;
+      }
+    } else if (op === OP_REMOVE || value === void 0) {
+      delete target[key];
+    } else if (op === OP_ADD) {
+      if (key in target) {
+        define(target, key, value);
+      } else {
+        target[key] = value;
+      }
+    } else {
+      target[key] = value;
+    }
+    recordBoundChange(changes, target, key);
+  }
+
+  // src/decoder.ts
+  var OBJECT_PROTO2 = Object.prototype;
+  var hasOwn2 = OBJECT_PROTO2.hasOwnProperty;
+  var readOnly = (key) => {
+    const d = Object.getOwnPropertyDescriptor(OBJECT_PROTO2, key);
+    if (d === void 0) {
+      return false;
+    }
+    return hasOwn2.call(d, "value") ? d.writable === false : d.set === void 0;
+  };
+  var setProp = function(target, key, value) {
+    "use strict";
+    if (key === "__proto__") {
+      define(target, key, value);
+    } else {
+      if (checked && key in OBJECT_PROTO2) {
+        newCall();
+      }
+      try {
+        target[key] = value;
+      } catch (e) {
+        if (!readOnly(key)) {
+          throw e;
+        }
+        define(target, key, value);
+      }
+    }
+  };
+  var setTypedProp = (target, key, value) => {
+    if (key in target) {
+      define(target, key, value);
+    } else {
+      target[key] = value;
+    }
+  };
+  var call = 0;
+  var checked = false;
+  var newCall = () => {
+    if (checked) {
+      checked = false;
+      call++;
+    }
+  };
+  var plainProps = (type) => {
+    if (type.plainAt === call) {
+      return true;
+    }
+    const props = type.props;
+    for (let i = 0; i < props.length; i++) {
+      if (props[i] in OBJECT_PROTO2) {
+        return false;
+      }
+    }
+    type.plainAt = call;
+    checked = true;
+    return true;
+  };
+  var PatchDecoder = class {
+    constructor(options, registry) {
+      this.binding = false;
+      const o = optionsObject(options, DECODER_OPTIONS);
+      this.reader = new Reader();
+      this.keys = new KeyTable();
+      this.nodes = new NodeTable(this.keys, false);
+      const types = registry ?? TypeRegistry.from(o["types"]);
+      types.validate();
+      this.ownTypes = types.types;
+      this.types = this.ownTypes;
+      this.ownStrings = stringsOption(o["strings"]);
+      this.strings = this.ownStrings;
+      this.snapshots = new SnapshotReader(this.reader, this.ownTypes, this.ownStrings);
+      this.codegen = codegenOption(o["codegen"]);
+      this.inSnapshot = false;
+      this.patchKeys = false;
+      this.ids = null;
+      this.idRun = 0;
+      this.idNext = 0;
+      this.idLeft = 0;
+      this.lastKeyId = -1;
+      this.poisoned = true;
+      this.hasSession = false;
+      this.inValue = false;
+      this.lastParent = -1;
+      this.epoch = -1;
+      this.depth = 0;
+      this.active = false;
+    }
+    /** the start of a decoding call: none of this decoder may be running (a setter on Object.prototype may call one) */
+    enter(what) {
+      if (this.active) {
+        fail("REENTRANT", `Cannot decode ${what}: decodeState, decode or decodeValue of this decoder is running (called from a setter on Object.prototype)`);
+      }
+      this.active = true;
+    }
+    /** the end of a call: the input is not kept (it may be a large receive buffer), and a type's check lasts one call */
+    end(r) {
+      this.active = false;
+      r.release();
+      newCall();
+    }
+    /** @internal a decoding call is running on this decoder (the value functions then decode with another one) */
+    get busy() {
+      return this.active;
+    }
+    get stats() {
+      return { nodes: this.nodes.live, freeIds: this.nodes.heap.n, keys: this.keys.count, types: this.types.length };
+    }
+    // ------------------------------------------------------------------ snapshot
+    /**
+     * Decodes a snapshot: returns the state and replaces the schema. `T` is not checked (the state is whatever
+     * the encoder sent). A snapshot that fails before its body leaves the decoder as it was.
+     */
+    decodeState(input) {
+      if (this.nodes.refs && !this.binding) {
+        fail("UNSUPPORTED", "Bound replicas require bindState()");
+      }
+      this.enter("state");
+      const r = this.reader;
+      try {
+        const snapshot = inputBytes(input, "state");
+        r.what = "state";
+        this.nodes.what = "decode state";
+        return this.readState(snapshot, snapshot.length);
+      } finally {
+        this.end(r);
+      }
+    }
+    readState(snapshot, end) {
+      const r = this.reader;
+      r.init(snapshot, 0, end);
+      const h = this.snapshots.readHeader(snapshot, end);
+      const keySection = h.flags & F_KEYS ? this.snapshots.readKeySection(h.maxKeys, end) : null;
+      const bodyStart = r.pos;
+      const sections = h.flags & (F_IDS | F_POOL);
+      const bodyEnd = sections ? bodyStart + h.bodyLength : end;
+      const poolStart = sections === (F_IDS | F_POOL) ? bodyEnd + h.trailerLength : h.flags & F_IDS ? end : bodyEnd;
+      if (bodyEnd > end || poolStart > end) {
+        r.malformed();
+      }
+      const trailer = h.flags & F_IDS ? this.snapshots.readIdTrailer(snapshot, bodyEnd, poolStart, bodyEnd - bodyStart, end) : null;
+      this.poisoned = true;
+      this.hasSession = true;
+      const t = this.nodes;
+      const keys = this.keys;
+      t.clear();
+      this.types = h.types;
+      this.strings = h.strings;
+      this.epoch = h.epoch;
+      keys.max = h.maxKeys;
+      if (keySection !== null) {
+        for (let i = 0; i < keySection.ids.length; i++) {
+          keys.set(keySection.ids[i], keySection.strings[i]);
+        }
+        keys.nextId = keySection.end;
+      }
+      if (trailer !== null) {
+        t.reserve(trailer.nextId);
+        t.nextId = trailer.nextId;
+        this.ids = trailer.runs;
+        this.idRun = 0;
+        this.idLeft = 0;
+      }
+      let state;
+      try {
+        r.init(snapshot, bodyStart, bodyEnd);
+        if (h.flags & F_POOL) {
+          r.pool = decodeUtf8(snapshot, poolStart, end);
+        }
+        this.inSnapshot = true;
+        this.patchKeys = (h.flags & F_ADDKEYS) !== 0;
+        state = this.readValue(-1, 0);
+        if (r.pos !== bodyEnd) {
+          this.trailing(bodyEnd - r.pos);
+        }
+        if (r.poolPos !== r.pool.length) {
+          r.malformed();
+        }
+        if (trailer !== null) {
+          if (this.idLeft !== 0 || this.idRun !== trailer.runs.length / 2) {
+            r.malformed();
+          }
+          t.rebuildFree();
+        }
+        if (!keys.rebuildFree()) {
+          r.malformed();
+        }
+      } finally {
+        this.inSnapshot = false;
+        this.ids = null;
+        r.pool = "";
+      }
+      this.poisoned = false;
+      return state;
+    }
     // ------------------------------------------------------------------ patches
+    /**
+     * Install a snapshot and bind its containers for direct in-place replay.
+     * Treat the returned live document as read-only outside this decoder.
+     * A header failure preserves a healthy binding. A failed body requires a new snapshot.
+     */
+    bindState(message) {
+      if (this.active) {
+        this.enter("state");
+      }
+      const old = this.nodes.refs;
+      this.nodes.refs = [];
+      this.binding = true;
+      try {
+        return this.decodeState(message);
+      } catch (error) {
+        this.nodes.refs = this.poisoned ? null : old;
+        throw error;
+      } finally {
+        this.binding = false;
+      }
+    }
+    /**
+     * Replay a frame into the bound document without allocating JSON patches.
+     * A partially applied frame poisons this session. Discard its replica on failure
+     * and use bindState() to install the next snapshot before consuming more frames.
+     * An optional listener receives each changed container and key in wire order,
+     * after the complete frame succeeds. It observes the final state of the frame.
+     * Listener errors are rethrown after dispatch without invalidating the replica.
+     */
+    applyBound(message, onChange) {
+      this.enter("patch");
+      const r = this.reader;
+      try {
+        if (!this.nodes.refs) {
+          fail("POISONED", "Call bindState() before applyBound()");
+        }
+        this.begin(message);
+        if (!onChange) {
+          while (r.pos < r.end) {
+            this.op(true);
+          }
+          this.poisoned = false;
+          return;
+        }
+        const changes = { targets: [], keys: [] };
+        while (r.pos < r.end) {
+          this.op(true, changes);
+        }
+        this.poisoned = false;
+        notifyBoundChanges(changes, onChange);
+      } finally {
+        this.end(r);
+      }
+    }
     /** decodes a patch message (zero or more ops) and applies it to the schema */
     decode(message) {
+      if (this.nodes.refs) {
+        fail("UNSUPPORTED", "Bound replicas require applyBound()");
+      }
       this.enter("patch");
       const r = this.reader;
       try {
@@ -3749,6 +4043,9 @@ ${lines().join("\n")}
     }
     /** @internal decodes a message of exactly one op */
     decodeOne(message) {
+      if (this.nodes.refs) {
+        fail("UNSUPPORTED", "Bound replicas require applyBound()");
+      }
       this.enter("patch");
       const r = this.reader;
       try {
@@ -3787,7 +4084,7 @@ ${lines().join("\n")}
     trailing(n) {
       return fail("MALFORMED", `Cannot decode ${this.reader.what}: ${n} trailing ${n === 1 ? "byte" : "bytes"}`);
     }
-    op() {
+    op(bound = false, changes) {
       const r = this.reader;
       const t = this.nodes;
       const b = r.u8();
@@ -3828,12 +4125,16 @@ ${lines().join("\n")}
           r.malformed();
         }
         this.poisoned = true;
-        const key = this.slotKey(token);
-        const slot = t.mapAppend(parent, key, this.lastKeyId);
-        const path2 = this.pathOf(parent) + "/" + escapeKey(key);
+        const key2 = this.slotKey(token);
+        const slot = t.mapAppend(parent, key2, this.lastKeyId);
+        const path2 = bound ? "" : this.pathOf(parent) + "/" + escapeKey(key2);
         const value2 = this.readValue(parent, slot);
         if (value2 === void 0) {
           t.setKid(parent, slot, ABSENT);
+        }
+        if (bound) {
+          writeBound(t.refs[parent], key2, OP_ADD, value2, changes);
+          return;
         }
         return { op: "add", path: path2, value: value2 };
       }
@@ -3842,7 +4143,19 @@ ${lines().join("\n")}
       if (!ok) {
         this.missing(parent);
       }
-      const path = this.pathOf(parent) + "/" + t.segment(this.types, parent, pos);
+      if (bound && code === OP_REPLACE && kind === TYPED_NODE && t.kid(parent, pos) === -1) {
+        const tag = r.buf[r.pos];
+        if (tag !== void 0 && (tag < FIXTYPED || tag >= FIXNEG || tag === NULL || tag === FALSE || tag === TRUE || tag === FLOAT32 || tag === FLOAT64 || tag === UINT || tag === NEGINT || tag === STR || tag === DECLARED)) {
+          this.poisoned = true;
+          const target = t.refs[parent];
+          const key2 = this.types[t.type[parent]].props[pos];
+          target[key2] = this.readValue(parent, pos);
+          recordBoundChange(changes, target, key2);
+          return;
+        }
+      }
+      const key = !bound ? "" : kind === ARRAY_NODE ? pos : kind === MAP_NODE ? t.mapOf(parent).keys[pos] : this.types[t.type[parent]].props[pos];
+      const path = bound ? "" : this.pathOf(parent) + "/" + t.segment(this.types, parent, pos);
       this.poisoned = true;
       if (base === OP_REMOVE) {
         t.clearKid(parent, pos);
@@ -3852,6 +4165,13 @@ ${lines().join("\n")}
           t.mapRemove(parent, pos);
         } else {
           t.setKid(parent, pos, ABSENT);
+        }
+        if (bound) {
+          if (code === OP_REMOVE_OLD) {
+            this.oldValue();
+          }
+          writeBound(t.refs[parent], key, OP_REMOVE, void 0, changes);
+          return;
         }
         if (code === OP_REMOVE_OLD) {
           return { op: "remove", path, oldValue: this.oldValue() };
@@ -3866,6 +4186,13 @@ ${lines().join("\n")}
       const value = this.readValue(parent, pos);
       if (value === void 0 && kind !== ARRAY_NODE) {
         t.setKid(parent, pos, ABSENT);
+      }
+      if (bound) {
+        if (code === OP_REPLACE_OLD) {
+          this.oldValue();
+        }
+        writeBound(t.refs[parent], key, base, value, changes);
+        return;
       }
       if (code === OP_REPLACE_OLD) {
         return { op: "replace", path, value, oldValue: this.oldValue() };
@@ -4004,7 +4331,11 @@ ${lines().join("\n")}
       if (this.codegen) {
         const f = type.decode;
         if (f !== null) {
-          return f(this, id);
+          const value = f(this, id);
+          if (t.refs) {
+            t.refs[id] = value;
+          }
+          return value;
         }
         if (++type.uses >= COMPILE_AFTER && !type.interpreted) {
           type.decode = compileDecode(type);
@@ -4021,6 +4352,9 @@ ${lines().join("\n")}
         } else {
           setTypedProp(o, props[i], x);
         }
+      }
+      if (t.refs) {
+        t.refs[id] = o;
       }
       return o;
     }
@@ -4057,6 +4391,9 @@ ${lines().join("\n")}
       for (let i = 0; i < n; i++) {
         a.push(this.readValue(id, i));
       }
+      if (this.nodes.refs) {
+        this.nodes.refs[id] = a;
+      }
       return a;
     }
     map(n, parent, pos) {
@@ -4083,6 +4420,9 @@ ${lines().join("\n")}
         } else {
           t.setKid(id, slot, ABSENT);
         }
+      }
+      if (t.refs) {
+        t.refs[id] = o;
       }
       return o;
     }
@@ -4248,6 +4588,58 @@ ${lines().join("\n")}
         this.strings = strings;
         this.inValue = false;
         this.end(r);
+      }
+    }
+  };
+
+  // src/apply.ts
+  var hasOwn3 = Object.prototype.hasOwnProperty;
+  var badPath = (path) => fail("BAD_PATH", `Cannot apply decoded patch: invalid target ${path}`);
+  var applyDecodedPatches = (state, patches) => {
+    let descriptor;
+    for (const patch of patches) {
+      const { path, op } = patch;
+      if (!path.startsWith("/")) {
+        badPath(path);
+      }
+      let node = state;
+      let start = 1;
+      for (let end = path.indexOf("/", start); end !== -1; end = path.indexOf("/", start)) {
+        const key2 = unescapeKey(path.slice(start, end));
+        if (key2 === void 0 || node === null || typeof node !== "object" || !hasOwn3.call(node, key2)) {
+          return badPath(path);
+        }
+        node = node[key2];
+        start = end + 1;
+      }
+      const key = unescapeKey(path.slice(start));
+      if (key === void 0 || node === null || typeof node !== "object") {
+        return badPath(path);
+      }
+      if (Array.isArray(node)) {
+        const index = parseIndex(key, 0, key.length);
+        if (index < 0 || index > node.length || index === node.length && op !== "add") {
+          badPath(path);
+        }
+        if (op === "add") {
+          node.splice(index, 0, patch.value);
+        } else if (op === "remove") {
+          node.splice(index, 1);
+        } else {
+          node[index] = patch.value;
+        }
+        continue;
+      }
+      const record = node;
+      if (op !== "add" && !hasOwn3.call(record, key)) {
+        badPath(path);
+      }
+      if (op === "remove" || patch.value === void 0) {
+        delete record[key];
+      } else {
+        descriptor ?? (descriptor = { __proto__: null, value: void 0, enumerable: true, writable: true, configurable: true });
+        descriptor.value = patch.value;
+        Object.defineProperty(record, key, descriptor);
       }
     }
   };

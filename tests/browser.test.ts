@@ -1,4 +1,4 @@
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from "vite-plus/test"
 import { readFileSync } from "node:fs"
 import { runInNewContext } from "node:vm"
 import { buildSync } from "esbuild"
@@ -13,7 +13,7 @@ describe.each([false, true])("browser bundle, minified: %s", (minify) => {
   const code = bundle(minify)
   const context: any = { TextEncoder, TextDecoder, crypto }
   runInNewContext(code, context)
-  const { PatchPack, PatchEncoder, PatchDecoder } = context.patchpack
+  const { PatchPack, PatchEncoder, PatchDecoder, applyDecodedPatches } = context.patchpack
 
   test("a banner with the version, and no module syntax", () => {
     const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
@@ -35,7 +35,10 @@ describe.each([false, true])("browser bundle, minified: %s", (minify) => {
     }
     const enc = new PatchEncoder({ sessionCheck: true })
     const dec = new PatchDecoder()
-    dec.decodeState(enc.reset({ a: [1] }))
-    expect(JSON.stringify(dec.decode(enc.encode([{ op: "add", path: "/a/-", value: 2 }])))).toBe('[{"op":"add","path":"/a/1","value":2}]')
+    const decodedState = dec.decodeState(enc.reset({ a: [1] }))
+    const patches = dec.decode(enc.encode([{ op: "add", path: "/a/-", value: 2 }]))
+    expect(JSON.stringify(patches)).toBe('[{"op":"add","path":"/a/1","value":2}]')
+    applyDecodedPatches(decodedState, patches)
+    expect(JSON.stringify(decodedState)).toBe('{"a":[1,2]}')
   })
 })

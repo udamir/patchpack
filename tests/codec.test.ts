@@ -1,7 +1,7 @@
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from "vite-plus/test"
 import fc from "fast-check"
 
-import { encodeValue, decodeValue, PatchEncoder, PatchDecoder } from "../index"
+import { encodeValue, decodeValue, PatchEncoder, PatchDecoder } from "../src/index"
 import { Writer, varintSize } from "../src/codec/writer"
 import { byteOrder, isLittleEndian } from "../src/codec/float"
 import { Reader } from "../src/codec/reader"
@@ -22,16 +22,25 @@ describe.each([true, false])("codegen: %s", (codegen) => {
       expect(enc(-32)).toBe("e0")
       expect(enc(-33)).toBe("c620")
       expect(enc(2 ** 31 - 1)).toBe("c5ffffffff07")
-      expect(enc(-(2 ** 31))).toBe("c6ffffffff07")
-      expect(enc(2 ** 31)).toBe("c58080808008")
-      expect(enc(2 ** 32)).toBe("c58080808010")
+      expect(enc(-(2 ** 31))).toBe("c7000000cf")
+      expect(enc(2 ** 31)).toBe("c70000004f")
+      expect(enc(2 ** 32)).toBe("c70000804f")
       expect(enc(1_700_000_000_000)).toBe("c580d095ffbc31")
       expect(enc(2 ** 53 - 1)).toBe("c5ffffffffffffff0f")
       expect(enc(-(2 ** 53) + 1)).toBe("c6feffffffffffff0f")
-      expect(enc(-(2 ** 40))).toBe("c6ffffffffff1f")
+      expect(enc(-(2 ** 40))).toBe("c7000080d3")
       for (const v of [0, 127, 128, -32, -33, 2 ** 31, 2 ** 32, 1_700_000_000_000, 2 ** 53 - 1, -(2 ** 53) + 1, -(2 ** 40)]) {
         expect(decodeValue(encodeValue(v))).toBe(v)
       }
+    })
+
+    test("exact float32 wins only when its integer encoding would be longer", () => {
+      expect(enc(2 ** 28 - 16)).toBe("c5f0ffff7f")
+      expect(enc(2 ** 28)).toBe("c70000804d")
+      expect(enc(2 ** 28 + 1)).toBe("c58180808001")
+      expect(enc(-(2 ** 28))).toBe("c6ffffff7f")
+      expect(enc(-(2 ** 28) - 32)).toBe("c7010080cd")
+      expect(decodeValue(bytes("c58080808001"))).toBe(2 ** 28)
     })
 
     test("floats: float32 only when exact", () => {

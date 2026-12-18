@@ -1,11 +1,11 @@
-import { expectTypeOf } from "vitest"
+import { expectTypeOf } from "vite-plus/test"
 
 import {
-  PatchEncoder, PatchDecoder, PatchPack, PatchpackError, encodeValue, decodeValue,
+  PatchEncoder, PatchDecoder, PatchPack, PatchpackError, applyDecodedPatches, encodeValue, decodeValue,
   type JsonPatch, type JsonPatchOp, type AddPatch, type ReplacePatch, type RemovePatch, type BinaryInput,
   type EncoderOptions, type DecoderOptions, type ValueOptions, type SnapshotOptions, type CodecStats,
   type TypeDef, type TypeDefs, type PatchpackErrorCode,
-} from "../index"
+} from "../src/index"
 
 // The public types, checked at compile time by `pnpm typecheck` (this file is not run). The CI also type-checks a
 // consumer of the packed package with the oldest supported TypeScript (tests/consumer).
@@ -49,6 +49,7 @@ expectTypeOf(PatchPack.decode(new Uint8Array())).toEqualTypeOf<unknown>()
 
 // patches: a union narrowed by op
 expectTypeOf(dec.decode(new Uint8Array())).toEqualTypeOf<JsonPatch[]>()
+expectTypeOf(applyDecodedPatches).toEqualTypeOf<(state: unknown, patches: readonly JsonPatch[]) => void>()
 expectTypeOf<JsonPatch>().toEqualTypeOf<AddPatch | ReplacePatch | RemovePatch>()
 expectTypeOf<JsonPatchOp>().toEqualTypeOf<"add" | "replace" | "remove">()
 expectTypeOf<AddPatch>().not.toHaveProperty("oldValue")
@@ -125,11 +126,15 @@ expectTypeOf(enc.snapshot).parameter(1).toEqualTypeOf<SnapshotOptions | undefine
 expectTypeOf(new PatchEncoder({ types: { P: Point }, maxKeys: 0 })).toEqualTypeOf<PatchEncoder>()
 expectTypeOf(new PatchDecoder({ types: { P: Point }, codegen: "auto" })).toEqualTypeOf<PatchDecoder>()
 
+// TypeScript 7 and Vitest normalize some optional tuples differently. Compare the raw types.
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
+const assertType = <T extends true>(): T | undefined => undefined
+
 // the deprecated PatchPack wrapper
-expectTypeOf(PatchPack).constructorParameters.toEqualTypeOf<[types?: TypeDefs]>()
+assertType<Equal<ConstructorParameters<typeof PatchPack>, [types?: TypeDefs | undefined]>>()
 const pp = new PatchPack({ P: Point, U: ["name"] })
-expectTypeOf(pp.encodeState).parameters.toEqualTypeOf<[state: unknown, includeTypes?: boolean, updateSchema?: boolean]>()
-expectTypeOf(pp.encodePatch).parameters.toEqualTypeOf<[patch: JsonPatch, updateSchema?: boolean]>()
+assertType<Equal<Parameters<typeof pp.encodeState>, [state: unknown, includeTypes?: boolean | undefined, updateSchema?: boolean | undefined]>>()
+assertType<Equal<Parameters<typeof pp.encodePatch>, [patch: JsonPatch, updateSchema?: boolean | undefined]>>()
 expectTypeOf(pp.decodeState(new Uint8Array())).toEqualTypeOf<unknown>()
 expectTypeOf(pp.decodeState<{ a: number }>(new Uint8Array())).toEqualTypeOf<{ a: number }>()
 expectTypeOf(pp.decodeState).parameter(0).toEqualTypeOf<BinaryInput>()

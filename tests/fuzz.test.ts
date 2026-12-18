@@ -2,12 +2,12 @@
 // PatchpackError (never a TypeError or RangeError), every decode must finish quickly, and the memory a decoder
 // reserves must stay bounded by the message size.
 //
-// FUZZ_RUNS=200000 pnpm vitest run tests/fuzz.test.ts --testTimeout=0   longer run;  SEED=123 ...   replay a failure (see helpers.ts)
+// FUZZ_RUNS=200000 pnpm exec vp test run tests/fuzz.test.ts --testTimeout=0   longer run;  SEED=123 ...   replay a failure (see helpers.ts)
 
-import { describe, test, expect, beforeEach } from "vitest"
+import { describe, test, expect, beforeEach } from "vite-plus/test"
 import fc from "fast-check"
 
-import { PatchEncoder, PatchDecoder, PatchpackError, decodeValue, type JsonPatch } from "../index"
+import { PatchEncoder, PatchDecoder, PatchpackError, decodeValue, type JsonPatch } from "../src/index"
 import { freeIdAllowance } from "../src/codec/tags"
 import { setEpochSource } from "../src/encoder"
 import { bytes, varint, nodesOf, keysOf, applyPatch, fcParams, seededEpochs, expectQuick } from "./helpers"

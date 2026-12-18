@@ -1,6 +1,6 @@
 {
   "name": "patchpack",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "description": "Binary serializer for a state object and the JSON Patches that change it",
   "license": "MIT",
   "author": "Damir Yusipov",
@@ -47,9 +47,12 @@
     "build": "node scripts/build.mjs",
     "browser": "node scripts/build-browser.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json --noEmit",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
-    "prepack": "pnpm build && pnpm typecheck && pnpm test"
+    "test": "vp test run",
+    "test:coverage": "vp test run --coverage",
+    "prepack": "pnpm build && pnpm typecheck && pnpm test",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs"
   },
   "keywords": [
     "schema",
@@ -59,13 +62,19 @@
   ],
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
+    "@colyseus/schema": "5.0.52",
+    "@msgpack/msgpack": "3.1.3",
     "@types/node": "26.6.11",
     "@vitest/coverage-v8": "5.1.2",
+    "cborg": "4.5.8",
     "esbuild": "0.28.2",
     "fast-check": "4.11.0",
     "fast-json-patch": "3.1.2",
     "publint": "0.3.25",
-    "typescript": "5.9.3",
-    "vitest": "5.1.2"
+    "typescript": "7.0.2",
+    "vite-plus": "1.10.0",
+    "vitepress": "2.0.0-alpha.21",
+    "vue": "3.5.47",
+    "yaml": "2.9.1"
   }
 }

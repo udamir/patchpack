@@ -38,7 +38,7 @@ const unknownPP = ppList.filter((p) => !["baseline", "current", "browser", "wip"
 if (unknownPP.length) { console.error(`--pp: unknown patchpack variant(s) ${unknownPP.join(", ")} (baseline, current, browser, wip)`); process.exit(1) }
 
 // wip (optional, only when asked for) is the git ref refs/baseline/wip extracted into bench/.baseline
-if (!renderFrom && ppList.includes("wip") && !existsSync(join(benchDir, ".baseline/index.ts"))) {
+if (!renderFrom && ppList.includes("wip") && ![".baseline/src/index.ts", ".baseline/index.ts"].some(path => existsSync(join(benchDir, path)))) {
   console.error("bench/.baseline is missing: run `pnpm setup:wip` first (needed only for --pp ...,wip)")
   process.exit(1)
 }

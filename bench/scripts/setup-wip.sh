@@ -7,7 +7,11 @@ REPO_DIR="$(cd "$BENCH_DIR/.." && pwd)"
 REF="${WIP_REF:-${BASELINE_REF:-refs/baseline/wip}}"
 rm -rf "$BENCH_DIR/.baseline"
 mkdir -p "$BENCH_DIR/.baseline"
-git -C "$REPO_DIR" archive "$REF" src index.ts | tar -x -C "$BENCH_DIR/.baseline"
+paths=(src)
+if git -C "$REPO_DIR" cat-file -e "$REF:index.ts" 2>/dev/null; then
+  paths+=(index.ts)
+fi
+git -C "$REPO_DIR" archive "$REF" "${paths[@]}" | tar -x -C "$BENCH_DIR/.baseline"
 # the source uses require(); keep it CommonJS although bench/ is "type": "module"
 echo '{ "type": "commonjs" }' > "$BENCH_DIR/.baseline/package.json"
 git -C "$REPO_DIR" rev-parse --short "$REF" > "$BENCH_DIR/.baseline/REF"

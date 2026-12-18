@@ -1,6 +1,6 @@
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from "vite-plus/test"
 
-import { PatchEncoder, PatchDecoder, PatchPack, encodeValue, decodeValue, type EncoderOptions, type DecoderOptions } from "../index"
+import { PatchEncoder, PatchDecoder, PatchPack, encodeValue, decodeValue, type EncoderOptions, type DecoderOptions } from "../src/index"
 import { SCAN_PROPS } from "../src/limits"
 import { bytes, errorOf, expectSameStats, internals } from "./helpers"
 

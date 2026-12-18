@@ -1,6 +1,6 @@
-import { describe, test, expect, vi } from "vitest"
+import { describe, test, expect, vi } from "vite-plus/test"
 
-import { PatchEncoder, PatchDecoder } from "../index"
+import { PatchEncoder, PatchDecoder } from "../src/index"
 import { COMPILE_AFTER, MAX_CACHED, MAX_CACHED_PER_TABLE, MAX_CACHED_PER_PEER_TABLE, MAX_COMPILED_PROPS, MAX_COMPILED_PEER_JSON } from "../src/limits"
 import { setFunctionFactory } from "../src/codegen"
 import { MAX_DEPTH } from "../src/codec/tags"
@@ -49,7 +49,7 @@ describe("generated code on hostile type tables", () => {
     // fresh modules: a cache and a peer budget of their own
     vi.resetModules()
     try {
-      const { PatchEncoder: Encoder, PatchDecoder: Decoder } = await import("../index")
+      const { PatchEncoder: Encoder, PatchDecoder: Decoder } = await import("../src/index")
       const { cachedFunctions: cached } = await import("../src/codegen")
       const { MAX_CACHED_FOR_PEERS: forPeers } = await import("../src/limits")
       const dec = new Decoder({ codegen: true })
@@ -77,7 +77,7 @@ describe("generated code on hostile type tables", () => {
     // fresh modules: a cache of its own, filled here
     vi.resetModules()
     try {
-      const { PatchEncoder: Encoder, PatchDecoder: Decoder } = await import("../index")
+      const { PatchEncoder: Encoder, PatchDecoder: Decoder } = await import("../src/index")
       const { cachedFunctions: cached } = await import("../src/codegen")
       for (let k = 0; cached() < MAX_CACHED; k++) {
         // a declared table per round, within its budget

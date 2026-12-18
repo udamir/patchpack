@@ -8,13 +8,15 @@ import { existsSync, readFileSync } from "node:fs"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { runInThisContext } from "node:vm"
 // the current API: the harness's calls are type-checked against it (0.4.2 and the bundle have the same methods)
-import type { PatchPack as CurrentPatchPack } from "../../index.ts"
+import type { PatchPack as CurrentPatchPack } from "../../src/index.ts"
 
 export type PPVariant = "baseline" | "current" | "browser" | "wip"
 
 export const ppVariant = (process.env.PATCHPACK || "current") as PPVariant
 
-const wipIndex = fileURLToPath(new URL("../.baseline/index.ts", import.meta.url))
+const wipIndex = ["../.baseline/src/index.ts", "../.baseline/index.ts"]
+  .map(path => fileURLToPath(new URL(path, import.meta.url)))
+  .find(path => existsSync(path))
 
 const currentIndex = fileURLToPath(new URL("../../dist/index.mjs", import.meta.url))
 const browserBundle = fileURLToPath(new URL("../../browser/patchpack.min.js", import.meta.url))
@@ -25,7 +27,7 @@ if (ppVariant === "current" && !existsSync(currentIndex)) {
 if (ppVariant === "browser" && !existsSync(browserBundle)) {
   throw new Error("../browser is missing: run `node ../scripts/build.mjs` (pnpm build in the repo root) first")
 }
-if (ppVariant === "wip" && !existsSync(wipIndex)) {
+if (ppVariant === "wip" && !wipIndex) {
   throw new Error("bench/.baseline is missing: run `pnpm setup:wip` first (only needed for the optional `wip` variant)")
 }
 
@@ -37,7 +39,7 @@ const mod: any = ppVariant === "baseline"
     : ppVariant === "browser"
       // the bundle declares `var patchpack`: a global of this realm, as in a browser
       ? runInThisContext(readFileSync(browserBundle, "utf8") + "\n;patchpack", { filename: browserBundle })
-      : ppVariant === "wip"
+      : ppVariant === "wip" && wipIndex
         // by URL: the optional extracted tree is not type-checked with the bench
         ? await import(pathToFileURL(wipIndex).href)
         : (() => { throw new Error(`PATCHPACK must be baseline, current, browser or wip, got ${ppVariant}`) })()

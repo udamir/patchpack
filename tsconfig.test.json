@@ -2,10 +2,12 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     // the tests may use newer APIs (resizable buffers); the sources are checked against ES2020 (tsconfig.json)
+    // Most tests know their fixture lengths. Production and packed public declarations use checked indexed access.
+    "noUncheckedIndexedAccess": false,
     "lib": ["ESNext", "DOM"],
     "types": ["node"]
   },
-  "include": ["index.ts", "src/**/*.ts", "tests/**/*.ts", "scripts/**/*.d.mts", "vitest.config.mts"],
+  "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.d.mts", "vite.config.mts"],
   // a consumer of the packed package (CI), type-checked against the tarball
   "exclude": ["tests/consumer"]
 }

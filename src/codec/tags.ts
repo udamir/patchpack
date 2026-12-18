@@ -1,4 +1,4 @@
-// Wire constants. Section names refer to SPEC.md.
+// Wire constants. Section names refer to docs/spec.md.
 
 // ------------------------------------------------------------------ value tags (SPEC "Values")
 

@@ -1,35 +1,30 @@
 import {
   NULL, UNDEF, FALSE, TRUE, STR, UINT, NEGINT, FLOAT32, FLOAT64, TYPED, ARRAY, MAP, DATE,
   BINARY, DECLARED, FIXSTR, FIXTYPED, FIXARRAY, FIXMAP, FIXNEG, FIXSTR_MASK, FIX_COUNT_MASK, KEY_HOLE,
-  OP_SHIFT, OP_ADD, OP_REMOVE, OP_ADD_KEY, OP_REPLACE_OLD, OP_REMOVE_OLD, OP_OLD_OFFSET, SAME_PARENT, INDEX_MASK,
-  INDEX_ESCAPE, EPOCH_MASK, SNAPSHOT, F_TYPES, F_STRINGS, F_KEYS, F_IDS, F_POOL, F_MAXKEYS, F_ADDKEYS, F_FINGERPRINT,
-  F_EPOCH, DEFAULT_MAX_KEYS, MAX_DEPTH, freeIdAllowance, tokenLength, tokenId, isRefToken,
+  OP_SHIFT, OP_ADD, OP_REPLACE, OP_REMOVE, OP_ADD_KEY, OP_REPLACE_OLD, OP_REMOVE_OLD, OP_OLD_OFFSET, SAME_PARENT, INDEX_MASK,
+  INDEX_ESCAPE, EPOCH_MASK, SNAPSHOT, F_KEYS, F_IDS, F_POOL, F_ADDKEYS,
+  MAX_DEPTH, tokenLength, tokenId, isRefToken,
 } from "./codec/tags"
-import { MAX_OPTION_VALUE, MAX_TYPES, COMPILE_AFTER } from "./limits"
+import { COMPILE_AFTER } from "./limits"
 import { Reader } from "./codec/reader"
 import { inputBytes } from "./codec/binary"
 import { decodeUtf8 } from "./codec/utf8"
 import { NodeTable, FREE, TYPED_NODE, MAP_NODE, ARRAY_NODE, ABSENT, tooDeep } from "./schema/nodes"
 import { KeyTable } from "./schema/keys"
-import { TypeRegistry, TypeInfo, newPeerBudget } from "./schema/types"
-import { fingerprint } from "./schema/declarations"
+import { TypeRegistry } from "./schema/registry"
+import type { TypeInfo } from "./schema/descriptor"
 import { escapeKey } from "./schema/pointer"
 import { compileDecode } from "./codegen"
 import { optionsObject, codegenOption, stringsOption, DECODER_OPTIONS } from "./options"
-import { readIdRuns } from "./snapshot"
+import { SnapshotReader } from "./snapshot/reader"
+import { define } from "./codec/properties"
+import { notifyBoundChanges, recordBoundChange, writeBound } from "./replay/bound"
+import type { BoundChangeListener, BoundChanges } from "./replay/bound"
 import { fail, RESYNC } from "./errors"
 import type { JsonPatch, DecoderOptions, CodecStats, BinaryInput } from "./types"
 
 const OBJECT_PROTO = Object.prototype
 const hasOwn = OBJECT_PROTO.hasOwnProperty
-
-/**
- * defines an own enumerable data property, as JSON.parse creates them; the descriptor has no prototype, so that a `get`
- * or `set` added to Object.prototype does not turn it into an accessor descriptor
- */
-const define = (target: object, key: string, value: unknown): void => {
-  Object.defineProperty(target, key, { __proto__: null, value, enumerable: true, writable: true, configurable: true } as PropertyDescriptor)
-}
 
 /**
  * whether an assignment cannot set `key` on a new plain object: Object.prototype has it as a read-only data property
@@ -113,41 +108,11 @@ const plainProps = (type: TypeInfo): boolean => {
   if (type.plainAt === call) { return true }
   const props = type.props
   for (let i = 0; i < props.length; i++) {
-    if (props[i] in OBJECT_PROTO) { return false }
+    if (props[i]! in OBJECT_PROTO) { return false }
   }
   type.plainAt = call
   checked = true
   return true
-}
-
-/** every flag: bits 0-8, all set */
-const ALL_FLAGS = F_TYPES | F_STRINGS | F_KEYS | F_IDS | F_POOL | F_MAXKEYS | F_ADDKEYS | F_FINGERPRINT | F_EPOCH
-const NO_TYPES: readonly TypeInfo[] = []
-const NO_STRINGS: readonly string[] = []
-
-/** the snapshot header, read before anything changes */
-interface Header {
-  flags: number
-  bodyLength: number
-  trailerLength: number
-  epoch: number
-  types: readonly TypeInfo[]
-  strings: readonly string[]
-  maxKeys: number
-}
-
-/** live key-table entries of a snapshot */
-interface KeySection {
-  ids: Int32Array
-  strings: string[]
-  /** the id after the last entry */
-  end: number
-}
-
-/** explicit node ids of a snapshot: the pre-order id runs */
-interface IdTrailer {
-  nextId: number
-  runs: Int32Array
 }
 
 /**
@@ -162,11 +127,8 @@ export class PatchDecoder {
   private readonly ownTypes: readonly TypeInfo[]
   private strings: readonly string[]
   private readonly ownStrings: readonly string[]
-  /** of the own types and strings, computed on first use */
-  private ownFingerprint: number
+  private readonly snapshots: SnapshotReader
   private readonly codegen: boolean
-  private lastTypeBytes: Uint8Array | null
-  private lastTypes: readonly TypeInfo[]
   /**
    * reading a snapshot body: strings and literal keys come from the snapshot pool instead of inline, and map
    * holes are allowed
@@ -194,6 +156,7 @@ export class PatchDecoder {
   private depth: number
   /** a decoding call is running (re-entrancy guard) */
   private active: boolean
+  private binding = false
 
   /** @internal shares the type registry (and its generated code) with other codecs */
   constructor (options: DecoderOptions | undefined, registry: TypeRegistry)
@@ -210,10 +173,8 @@ export class PatchDecoder {
     this.types = this.ownTypes
     this.ownStrings = stringsOption(o["strings"])
     this.strings = this.ownStrings
-    this.ownFingerprint = -1
+    this.snapshots = new SnapshotReader(this.reader, this.ownTypes, this.ownStrings)
     this.codegen = codegenOption(o["codegen"])
-    this.lastTypeBytes = null
-    this.lastTypes = this.ownTypes
     this.inSnapshot = false
     this.patchKeys = false
     this.ids = null
@@ -261,6 +222,7 @@ export class PatchDecoder {
    * the encoder sent). A snapshot that fails before its body leaves the decoder as it was.
    */
   public decodeState<T = unknown> (input: BinaryInput): T {
+    if (this.nodes.refs && !this.binding) { fail("UNSUPPORTED", "Bound replicas require bindState()") }
     this.enter("state")
     const r = this.reader
     try {
@@ -277,14 +239,14 @@ export class PatchDecoder {
   private readState<T> (snapshot: Uint8Array, end: number): T {
     const r = this.reader
     r.init(snapshot, 0, end)
-    const h = this.readHeader(snapshot, end)
-    const keySection = h.flags & F_KEYS ? this.readKeySection(h.maxKeys, end) : null
+    const h = this.snapshots.readHeader(snapshot, end)
+    const keySection = h.flags & F_KEYS ? this.snapshots.readKeySection(h.maxKeys, end) : null
     const bodyStart = r.pos
     const sections = h.flags & (F_IDS | F_POOL)
     const bodyEnd = sections ? bodyStart + h.bodyLength : end
     const poolStart = sections === (F_IDS | F_POOL) ? bodyEnd + h.trailerLength : h.flags & F_IDS ? end : bodyEnd
     if (bodyEnd > end || poolStart > end) { r.malformed() }
-    const trailer = h.flags & F_IDS ? this.readIdTrailer(snapshot, bodyEnd, poolStart, bodyEnd - bodyStart, end) : null
+    const trailer = h.flags & F_IDS ? this.snapshots.readIdTrailer(snapshot, bodyEnd, poolStart, bodyEnd - bodyStart, end) : null
 
     // commit: from here on a failure leaves a half-built schema (and a key table that values must not use)
     this.poisoned = true
@@ -297,7 +259,7 @@ export class PatchDecoder {
     this.epoch = h.epoch
     keys.max = h.maxKeys
     if (keySection !== null) {
-      for (let i = 0; i < keySection.ids.length; i++) { keys.set(keySection.ids[i], keySection.strings[i]) }
+      for (let i = 0; i < keySection.ids.length; i++) { keys.set(keySection.ids[i]!, keySection.strings[i]!) }
       keys.nextId = keySection.end
     }
     if (trailer !== null) {
@@ -331,142 +293,56 @@ export class PatchDecoder {
     return state as T
   }
 
-  private readHeader (snapshot: Uint8Array, length: number): Header {
-    const r = this.reader
-    if (length === 0 || snapshot[0] !== SNAPSHOT) {
-      fail("MALFORMED", "Cannot decode state: not a snapshot (decode patch messages with decode)")
-    }
-    r.pos = 1
-    const flags = r.varint()
-    // the flags are the low bits: a value above them has unknown flags (also beyond 32 bits)
-    if (flags > ALL_FLAGS) { r.malformed() }
-    const sections = flags & (F_IDS | F_POOL)
-    const bodyLength = sections ? r.varint() : 0
-    const trailerLength = sections === (F_IDS | F_POOL) ? r.varint() : 0
-    let print = -1
-    if (flags & F_FINGERPRINT) {
-      r.need(4)
-      const b = r.buf
-      const p = r.pos
-      print = (b[p] | b[p + 1] << 8 | b[p + 2] << 16 | b[p + 3] << 24) >>> 0
-      r.pos = p + 4
-    }
-    const epoch = flags & F_EPOCH ? r.varint() : -1
-    let types = flags & F_TYPES ? this.readTypes() : NO_TYPES
-    let strings = flags & F_STRINGS ? this.readStrings() : NO_STRINGS
-    if (flags & F_FINGERPRINT) {
-      if (this.ownFingerprint < 0) { this.ownFingerprint = fingerprint(this.ownTypes, this.ownStrings) }
-      if (print !== this.ownFingerprint) {
-        fail("OUT_OF_SYNC", "Cannot decode state: the encoder declares other types or strings than this decoder (create the PatchDecoder with the same types and strings, or send snapshots with types)")
-      }
-      types = this.ownTypes
-      strings = this.ownStrings
-    }
-    const maxKeys = flags & F_MAXKEYS ? r.varint() : DEFAULT_MAX_KEYS
-    if (maxKeys >= MAX_OPTION_VALUE) { r.malformed() }
-    return { flags, bodyLength, trailerLength, epoch, types, strings, maxKeys }
-  }
+  // ------------------------------------------------------------------ patches
 
-  /** type table; reused when the bytes equal the last one seen (reconnects) */
-  private readTypes (): readonly TypeInfo[] {
-    const r = this.reader
-    const start = r.pos
-    const last = this.lastTypeBytes
-    if (last !== null && last.length <= r.end - start) {
-      const b = r.buf
-      let i = 0
-      while (i < last.length && b[start + i] === last[i]) { i++ }
-      if (i === last.length) {
-        r.pos = start + i
-        return this.lastTypes
-      }
-    }
-    const n = r.varint()
-    if (n > MAX_TYPES) { r.malformed() }
-    r.need(n)
-    // a peer's table: a small code budget, within the one all peer tables share
-    const budget = newPeerBudget()
-    const types: TypeInfo[] = []
-    for (let i = 0; i < n; i++) {
-      const name = this.inlineString()
-      const p = r.varint()
-      r.need(p)
-      const props: string[] = []
-      for (let j = 0; j < p; j++) { props.push(this.inlineString()) }
-      types.push(new TypeInfo(i, name, props, budget))
-    }
-    // a copy: the input's memory may be reused for the next message (a receive buffer)
-    const bytes = new Uint8Array(r.pos - start)
-    bytes.set(r.buf.subarray(start, r.pos))
-    this.lastTypeBytes = bytes
-    this.lastTypes = types
-    return types
-  }
-
-  private readStrings (): string[] {
-    const r = this.reader
-    const n = r.varint()
-    r.need(n)
-    const list: string[] = []
-    for (let i = 0; i < n; i++) { list.push(this.inlineString()) }
-    return list
-  }
-
-  /** live entries: ascending id runs below maxKeys, each id once; their gaps are bounded by the message size */
-  private readKeySection (maxKeys: number, messageLength: number): KeySection {
-    const r = this.reader
-    const k = r.varint()
-    if (k > maxKeys) { r.malformed() }
-    r.need(k)
-    const n = r.varint()
-    r.need(n * 2)
-    const ids = new Int32Array(k)
-    let count = 0
-    let end = 0
-    for (let i = 0; i < n; i++) {
-      const start = end + r.varint()
-      const len = r.varint()
-      end = start + len
-      if (len === 0 || end > maxKeys || count + len > k) { r.malformed() }
-      for (let id = start; id < end; id++) { ids[count++] = id }
-    }
-    if (count !== k || end - k > freeIdAllowance(messageLength)) { r.malformed() }
-    const strings: string[] = []
-    for (let i = 0; i < k; i++) { strings.push(this.inlineString()) }
-    return { ids, strings, end }
+  /**
+   * Install a snapshot and bind its containers for direct in-place replay.
+   * Treat the returned live document as read-only outside this decoder.
+   * A header failure preserves a healthy binding. A failed body requires a new snapshot.
+   */
+  public bindState<T = unknown> (message: BinaryInput): T {
+    if (this.active) { this.enter("state") }
+    const old = this.nodes.refs
+    this.nodes.refs = []
+    this.binding = true
+    try { return this.decodeState<T>(message) }
+    catch (error) {
+      this.nodes.refs = this.poisoned ? null : old
+      throw error
+    } finally { this.binding = false }
   }
 
   /**
-   * nextId and the pre-order id runs; every node takes a body byte, and the free ids below nextId are bounded by
-   * the message size (nextId may exceed the highest live id + 1, which the encoder sends: the rest is free)
+   * Replay a frame into the bound document without allocating JSON patches.
+   * A partially applied frame poisons this session. Discard its replica on failure
+   * and use bindState() to install the next snapshot before consuming more frames.
+   * An optional listener receives each changed container and key in wire order,
+   * after the complete frame succeeds. It observes the final state of the frame.
+   * Listener errors are rethrown after dispatch without invalidating the replica.
    */
-  private readIdTrailer (snapshot: Uint8Array, start: number, end: number, bodyLength: number, length: number): IdTrailer {
+  public applyBound (message: BinaryInput, onChange?: BoundChangeListener): void {
+    this.enter("patch")
     const r = this.reader
-    r.init(snapshot, start, end)
-    const nextId = r.varint()
-    const runs = readIdRuns(r)
-    if (r.pos !== end) { r.malformed() }
-    let live = 0
-    for (let i = 0; i < runs.length; i += 2) {
-      if (runs[i] + runs[i + 1] > nextId) { r.malformed() }
-      live += runs[i + 1]
+    try {
+      if (!this.nodes.refs) { fail("POISONED", "Call bindState() before applyBound()") }
+      this.begin(message)
+      if (!onChange) {
+        while (r.pos < r.end) { this.op(true) }
+        this.poisoned = false
+        return
+      }
+      const changes: BoundChanges = { targets: [], keys: [] }
+      while (r.pos < r.end) { this.op(true, changes) }
+      this.poisoned = false
+      notifyBoundChanges(changes, onChange)
+    } finally {
+      this.end(r)
     }
-    if (live > bodyLength || nextId - live > freeIdAllowance(length)) { r.malformed() }
-    return { nextId, runs }
   }
-
-  private inlineString (): string {
-    const r = this.reader
-    const b = r.u8()
-    if (b >= FIXSTR && b < FIXTYPED) { return r.units(b & FIXSTR_MASK) }
-    if (b === STR) { return r.bytesStr(r.varint()) }
-    return r.malformed()
-  }
-
-  // ------------------------------------------------------------------ patches
 
   /** decodes a patch message (zero or more ops) and applies it to the schema */
   public decode (message: BinaryInput): JsonPatch[] {
+    if (this.nodes.refs) { fail("UNSUPPORTED", "Bound replicas require applyBound()") }
     this.enter("patch")
     const r = this.reader
     try {
@@ -482,6 +358,7 @@ export class PatchDecoder {
 
   /** @internal decodes a message of exactly one op */
   public decodeOne (message: BinaryInput): JsonPatch {
+    if (this.nodes.refs) { fail("UNSUPPORTED", "Bound replicas require applyBound()") }
     this.enter("patch")
     const r = this.reader
     try {
@@ -522,7 +399,9 @@ export class PatchDecoder {
     return fail("MALFORMED", `Cannot decode ${this.reader.what}: ${n} trailing ${n === 1 ? "byte" : "bytes"}`)
   }
 
-  private op (): JsonPatch {
+  private op (): JsonPatch
+  private op (bound: true, changes?: BoundChanges): void
+  private op (bound = false, changes?: BoundChanges): JsonPatch | void {
     const r = this.reader
     const t = this.nodes
     const b = r.u8()
@@ -553,17 +432,36 @@ export class PatchDecoder {
       this.poisoned = true
       const key = this.slotKey(token)
       const slot = t.mapAppend(parent, key, this.lastKeyId)
-      const path = this.pathOf(parent) + "/" + escapeKey(key)
+      const path = bound ? "" : this.pathOf(parent) + "/" + escapeKey(key)
       const value = this.readValue(parent, slot)
       if (value === undefined) { t.setKid(parent, slot, ABSENT) }
+      if (bound) {
+        writeBound(t.refs![parent]!, key, OP_ADD, value, changes)
+        return
+      }
       return { op: "add", path, value }
     }
     const base = code > OP_REMOVE ? code - OP_OLD_OFFSET : code
     // a valid op of the encoder whose target does not exist here: this client missed a message
-    const ok = kind === ARRAY_NODE ? pos < t.size[parent] || pos === t.size[parent] && base === OP_ADD
-      : (kind === TYPED_NODE ? pos < t.size[parent] : t.hasSlot(parent, pos)) && (base === OP_ADD || t.kid(parent, pos) !== ABSENT)
+    const ok = kind === ARRAY_NODE ? pos < t.size[parent]! || pos === t.size[parent] && base === OP_ADD
+      : (kind === TYPED_NODE ? pos < t.size[parent]! : t.hasSlot(parent, pos)) && (base === OP_ADD || t.kid(parent, pos) !== ABSENT)
     if (!ok) { this.missing(parent) }
-    const path = this.pathOf(parent) + "/" + t.segment(this.types, parent, pos)
+    if (bound && code === OP_REPLACE && kind === TYPED_NODE && t.kid(parent, pos) === -1) {
+      const tag = r.buf[r.pos]
+      // A missing value belongs to the slow path, which marks the session before reporting a malformed read.
+      if (tag !== undefined && (tag < FIXTYPED || tag >= FIXNEG || tag === NULL || tag === FALSE || tag === TRUE ||
+        tag === FLOAT32 || tag === FLOAT64 || tag === UINT || tag === NEGINT || tag === STR || tag === DECLARED)) {
+        this.poisoned = true
+        const target = t.refs![parent] as Record<string, unknown>
+        const key = this.types[t.type[parent]!]!.props[pos]!
+        target[key] = this.readValue(parent, pos)
+        recordBoundChange(changes, target, key)
+        return
+      }
+    }
+    const key = !bound ? "" : kind === ARRAY_NODE ? pos : kind === MAP_NODE
+      ? t.mapOf(parent).keys[pos]! : this.types[t.type[parent]!]!.props[pos]!
+    const path = bound ? "" : this.pathOf(parent) + "/" + t.segment(this.types, parent, pos)
     this.poisoned = true
     if (base === OP_REMOVE) {
       t.clearKid(parent, pos)
@@ -573,6 +471,11 @@ export class PatchDecoder {
         t.mapRemove(parent, pos)
       } else {
         t.setKid(parent, pos, ABSENT)
+      }
+      if (bound) {
+        if (code === OP_REMOVE_OLD) { this.oldValue() }
+        writeBound(t.refs![parent]!, key, OP_REMOVE, undefined, changes)
+        return
       }
       if (code === OP_REMOVE_OLD) { return { op: "remove", path, oldValue: this.oldValue() } }
       return { op: "remove", path }
@@ -584,6 +487,11 @@ export class PatchDecoder {
     }
     const value = this.readValue(parent, pos)
     if (value === undefined && kind !== ARRAY_NODE) { t.setKid(parent, pos, ABSENT) }
+    if (bound) {
+      if (code === OP_REPLACE_OLD) { this.oldValue() }
+      writeBound(t.refs![parent]!, key, base, value, changes)
+      return
+    }
     if (code === OP_REPLACE_OLD) { return { op: "replace", path, value, oldValue: this.oldValue() } }
     return base === OP_ADD ? { op: "add", path, value } : { op: "replace", path, value }
   }
@@ -597,7 +505,7 @@ export class PatchDecoder {
   private pathOf (id: number): string {
     const t = this.nodes
     if (id === t.root) { return "" }
-    const cached = t.paths[id]
+    const cached = t.paths[id] as string | null
     if (cached !== null && (t.pathAt[id] === t.clock || t.pathValid(id))) { return cached }
     return t.computePath(this.types, id)
   }
@@ -613,8 +521,8 @@ export class PatchDecoder {
     if (this.ids === null) { return this.nodes.nextFree() }
     if (this.idLeft === 0) {
       if (this.idRun * 2 >= this.ids.length) { this.reader.malformed() }
-      this.idNext = this.ids[2 * this.idRun]
-      this.idLeft = this.ids[2 * this.idRun + 1]
+      this.idNext = this.ids[2 * this.idRun]!
+      this.idLeft = this.ids[2 * this.idRun + 1]!
       this.idRun++
     }
     this.idLeft--
@@ -627,7 +535,7 @@ export class PatchDecoder {
   public readValue (parent: number, pos: number): unknown {
     const r = this.reader
     if (r.pos >= r.end) { r.malformed() }
-    const b = r.buf[r.pos++]
+    const b = r.buf[r.pos++]!
     if (b < FIXSTR) { return b }
     if (b < FIXTYPED) { return this.inSnapshot ? r.pooled(b & FIXSTR_MASK) : r.units(b & FIXSTR_MASK) }
     if (b < FIXARRAY) { return this.typed(b & FIX_COUNT_MASK, parent, pos) }
@@ -688,7 +596,11 @@ export class PatchDecoder {
     t.init(id, TYPED_NODE, ti, props.length, parent, pos)
     if (this.codegen) {
       const f = type.decode
-      if (f !== null) { return f(this, id) }
+      if (f !== null) {
+        const value = f(this, id)
+        if (t.refs) { t.refs[id] = value as object }
+        return value
+      }
       if (++type.uses >= COMPILE_AFTER && !type.interpreted) { type.decode = compileDecode(type) }
     }
     // the verdict is read at every assignment: a setter that a map key in an earlier prop calls may end it
@@ -699,17 +611,18 @@ export class PatchDecoder {
       if (x === undefined) {
         t.setKid(id, i, ABSENT)
       } else if (type.plainAt === call) {
-        o[props[i]] = x
+        o[props[i]!] = x
       } else {
-        setTypedProp(o, props[i], x)
+        setTypedProp(o, props[i]!, x)
       }
     }
+    if (t.refs) { t.refs[id] = o }
     return o
   }
 
   /** @internal generated code: whether assignments make the props of the node's type own */
   public plain (id: number): boolean {
-    return plainProps(this.types[this.nodes.type[id]])
+    return plainProps(this.types[this.nodes.type[id]!]!)
   }
 
   /** @internal generated code: marks an absent typed prop */
@@ -722,14 +635,14 @@ export class PatchDecoder {
    * Object.prototype (`plain` is false), from the values of its props in type order
    */
   public partial (id: number, values: unknown[]): object {
-    const props = this.types[this.nodes.type[id]].props
+    const props = this.types[this.nodes.type[id]!]!.props
     const o: Record<string, unknown> = {}
     for (let i = 0; i < props.length; i++) {
       const x = values[i]
       if (x === undefined) {
         this.nodes.setKid(id, i, ABSENT)
       } else {
-        setTypedProp(o, props[i], x)
+        setTypedProp(o, props[i]!, x)
       }
     }
     return o
@@ -741,6 +654,7 @@ export class PatchDecoder {
     this.nodes.init(id, ARRAY_NODE, 0, n, parent, pos)
     const a: unknown[] = []
     for (let i = 0; i < n; i++) { a.push(this.readValue(id, i)) }
+    if (this.nodes.refs) { this.nodes.refs[id] = a }
     return a
   }
 
@@ -767,6 +681,7 @@ export class PatchDecoder {
         t.setKid(id, slot, ABSENT)
       }
     }
+    if (t.refs) { t.refs[id] = o }
     return o
   }
 
@@ -778,9 +693,9 @@ export class PatchDecoder {
     const keys = this.keys
     if (isRefToken(token)) {
       const id = this.tableKey(token)
-      keys.refs[id]++
+      keys.refs[id]!++
       this.lastKeyId = id
-      return keys.str[id]
+      return keys.str[id]!
     }
     const key = this.literal(token)
     this.lastKeyId = this.patchKeys && keys.accepts(key) ? keys.add(key) : -1
@@ -810,7 +725,7 @@ export class PatchDecoder {
   private readDetached (): unknown {
     const r = this.reader
     if (r.pos >= r.end) { r.malformed() }
-    const b = r.buf[r.pos++]
+    const b = r.buf[r.pos++]!
     if (b < FIXSTR) { return b }
     if (b < FIXTYPED) { return r.units(b & FIXSTR_MASK) }
     if (b < FIXARRAY) { return this.detachedTyped(b & FIX_COUNT_MASK) }
@@ -841,9 +756,9 @@ export class PatchDecoder {
       const x = this.readDetached()
       if (x === undefined) { continue }
       if (type.plainAt === call) {
-        o[props[i]] = x
+        o[props[i]!] = x
       } else {
-        setTypedProp(o, props[i], x)
+        setTypedProp(o, props[i]!, x)
       }
     }
     this.depth--
@@ -870,7 +785,7 @@ export class PatchDecoder {
       let key: string
       if (isRefToken(token)) {
         if (this.inValue) { r.malformed() }
-        key = keys.str[this.tableKey(token)]
+        key = keys.str[this.tableKey(token)]!
       } else {
         if (token === KEY_HOLE) { r.malformed() }
         key = r.bytesStr(tokenLength(token))

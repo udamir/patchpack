@@ -1,4 +1,4 @@
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from "vite-plus/test"
 
 import { TypeRegistry, K_MAP, K_DATE, K_BINARY, K_TOJSON, K_PARTIAL } from "../src/schema/types"
 import { NodeTable, FREE, TYPED_NODE, MAP_NODE, ARRAY_NODE } from "../src/schema/nodes"
@@ -140,15 +140,15 @@ describe("type resolution", () => {
     expect(r.classify({ p99: 1, p98: 2, x: 1, toJSON: () => 1 })).toBe(K_MAP)
     // a declared prop named toJSON: a function there means toJSON, as through the cache
     expect(r.classify({ p99: 1, p98: 2, toJSON: () => 1 })).toBe(K_TOJSON)
-    expect(r.classify({ p99: 1, toJSON: 1 })).toBe(0)
+    expect(r.classifyResult({ p99: 1, toJSON: 1 })).toBe(0)
   })
 
   test("a declared prop named toJSON: a function there still means toJSON", () => {
     const r = registry({ T: ["toJSON", "a"] })
-    expect(r.classify({ toJSON: 5, a: 1 })).toBe(0)
+    expect(r.classifyResult({ toJSON: 5, a: 1 })).toBe(0)
     expect(r.classify({ toJSON: () => 5, a: 1 })).toBe(K_TOJSON)
     expect(r.classify({ toJSON: () => 5, a: 1 })).toBe(K_TOJSON)
-    expect(r.classify({ toJSON: 6, a: 2 })).toBe(0)
+    expect(r.classifyResult({ toJSON: 6, a: 2 })).toBe(0)
   })
 })
 

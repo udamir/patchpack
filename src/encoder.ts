@@ -10,19 +10,29 @@ import { utf8Length, textEncoder, wellFormed } from "./codec/utf8"
 import { viewBytes } from "./codec/binary"
 import { NodeTable, TYPED_NODE, MAP_NODE, ARRAY_NODE, ABSENT, tooDeep } from "./schema/nodes"
 import { ServerKeyTable } from "./schema/keys"
-import { TypeRegistry, TypeInfo, K_MAP, K_DATE, K_BINARY, K_TOJSON, K_PARTIAL, hasToJSON, isToJSON, readProp, listedProps, protoKeyValue, protoOf } from "./schema/types"
+import { TypeRegistry, K_MAP, K_DATE, K_BINARY, K_TOJSON, K_PARTIAL, toJSONMethod, readProp, listedProps, protoOf } from "./schema/registry"
+import type { TypeInfo } from "./schema/descriptor"
 import { encodeTypes, encodeStrings, fingerprint } from "./schema/declarations"
 import { compileVerify, compileCreate } from "./codegen"
 import { optionsObject, countOption, boolOption, codegenOption, stringsOption, snapshotTypes, ENCODER_OPTIONS } from "./options"
 import { resolvePath, type Resolved } from "./path"
-import { writeIdRuns, writeKeySection, assembleSnapshot } from "./snapshot"
+import { writeIdRuns, writeKeySection, assembleSnapshot } from "./snapshot/writer"
 import { fail } from "./errors"
-import type { JsonPatch, AddPatch, ReplacePatch, RemovePatch, EncoderOptions, SnapshotOptions, CodecStats } from "./types"
+import type { JsonPatch, AddPatch, ReplacePatch, RemovePatch, EncoderOptions, SnapshotOptions, CodecStats, PreparedField, PreparedObject, PreparedReplacement } from "./types"
+
+interface ObjectAddress {
+  readonly identity: object
+  readonly parent: number
+}
+
+interface FieldAddress extends ObjectAddress {
+  readonly pos: number
+}
 
 /** a random byte: the starting value of an encoder's session epoch, so that encoders (a restarted server) differ */
 const randomByte = (): number =>
   typeof crypto === "object" && typeof crypto.getRandomValues === "function"
-    ? crypto.getRandomValues(new Uint8Array(1))[0]
+    ? crypto.getRandomValues(new Uint8Array(1))[0]!
     : Math.floor(Math.random() * 256)
 
 let epochSource: () => number = randomByte
@@ -77,15 +87,10 @@ const poolTooLong: (pooled: number, more: number) => never = (pooled, more) =>
 
 const bigintUnsupported: () => never = () => fail("UNSUPPORTED", "Cannot encode value: bigint is not supported")
 
-/**
- * what an object classified K_TOJSON (or checked with hasToJSON) is encoded as: its toJSON property is read once
- * here and called when it is a function (not Object.prototype's); otherwise (an own `toJSON: null` over an inherited
- * method, a method removed from the prototype after the classification was cached, a getter that changed) the object
- * itself, which the callers then encode by its keys without asking for toJSON again, as JSON.stringify does
- */
+/** The method is read once. If it is absent or shadowed, encode the object itself by its keys. */
 const jsonOf = (v: object): unknown => {
-  const f = (v as { toJSON?: unknown }).toJSON
-  return isToJSON(v, f) ? (f as () => unknown).call(v) : v
+  const method = toJSONMethod(v)
+  return method === undefined ? v : Reflect.apply(method, v, [])
 }
 
 /**
@@ -142,6 +147,8 @@ export class PatchEncoder {
   private poisoned: boolean
   /** reset, snapshot or encode is running (re-entrancy guard) */
   private active: boolean
+  private handles?: WeakMap<PreparedField, FieldAddress>
+  private objectHandles?: WeakMap<PreparedObject, ObjectAddress>
   /** encodeValue calls running: reset, snapshot and encode throw REENTRANT while one runs */
   private values: number
   /** map keys of a detached value may be key-table references: set only while an oldValue is written */
@@ -207,9 +214,9 @@ export class PatchEncoder {
 
   /** starts a new session: rebuilds the schema from `state` and returns its snapshot (clears poisoning) */
   public reset (state: unknown, options?: SnapshotOptions): Uint8Array<ArrayBuffer> {
-    const withTypes = snapshotTypes(options)
     this.enter("reset", false)
     try {
+      const withTypes = snapshotTypes(options)
       this.poisoned = true
       this.nodes.clear()
       this.hasState = true
@@ -237,9 +244,9 @@ export class PatchEncoder {
    */
   public snapshot (state: unknown, options?: SnapshotOptions): Uint8Array<ArrayBuffer> {
     if (!this.hasState) { return this.reset(state, options) }
-    const withTypes = snapshotTypes(options)
     this.enter("encode snapshot", true)
     try {
+      const withTypes = snapshotTypes(options)
       this.body.reset(MAX_RETAINED_WRITER)
       this.toPool = true
       this.nRuns = 0
@@ -257,13 +264,119 @@ export class PatchEncoder {
     }
   }
 
+  /**
+   * Resolve a typed scalar slot once. The handle follows this object if an array
+   * ancestor shifts. Removing the object or resetting the encoder invalidates it.
+   * Dynamic map slots and container-valued fields use ordinary JSON Patch.
+   */
+  public prepareField (path: string): PreparedField | undefined {
+    this.checkPreparation()
+    if (typeof path !== "string") { fail("BAD_PATH", "Cannot prepare a field: path must be a string") }
+    const t = this.nodes
+    if (t.root < 0) { fail("BAD_PATH", "Cannot prepare a field on a scalar root") }
+    const r = this.resolved
+    resolvePath(t, this.types, path, false, r)
+    if (t.kind[r.parent] !== TYPED_NODE || t.kid(r.parent, r.pos) !== -1) { return undefined }
+    return this.registerPreparedField(this.addressOf(r.parent), r.pos)
+  }
+
+  /** Resolve the parent once when preparing several fields on the same typed object. */
+  public prepareObject (path: string): PreparedObject | undefined {
+    this.checkPreparation()
+    if (typeof path !== "string") { fail("BAD_PATH", "Cannot prepare an object: path must be a string") }
+    const t = this.nodes
+    if (t.root < 0) { return undefined }
+    let parent = t.root
+    if (path !== "") {
+      const r = this.resolved
+      resolvePath(t, this.types, path, false, r)
+      parent = t.kid(r.parent, r.pos)
+    }
+    if (parent < 0 || t.kind[parent] !== TYPED_NODE) { return undefined }
+    const object = {} as PreparedObject
+    const handles = this.objectHandles ??= new WeakMap()
+    handles.set(object, this.addressOf(parent))
+    return object
+  }
+
+  /** Prepare a present scalar by unescaped field name without traversing its parent path again. */
+  public prepareObjectField (object: PreparedObject, key: string): PreparedField | undefined {
+    this.checkPreparation()
+    const address = this.objectHandles?.get(object)
+    const t = this.nodes
+    if (!address || t.identities?.[address.parent] !== address.identity) {
+      fail("BAD_PATH", "Cannot prepare a field: stale or foreign object")
+    }
+    const pos = this.types[t.type[address.parent]!]!.propIndex.get(key)
+    if (pos === undefined || t.kid(address.parent, pos) !== -1) { return undefined }
+    return this.registerPreparedField(address, pos)
+  }
+
+  private checkPreparation (): void {
+    if (this.active || this.values > 0) { this.enter("prepare field", true) }
+    if (!this.hasState || this.poisoned) { fail("POISONED", "Cannot prepare a field without a healthy session") }
+  }
+
+  private addressOf (parent: number): ObjectAddress {
+    const identities = this.nodes.identities ??= []
+    return { identity: identities[parent] ??= {}, parent }
+  }
+
+  private registerPreparedField (address: ObjectAddress, pos: number): PreparedField {
+    const field = {} as PreparedField
+    const handles = this.handles ??= new WeakMap()
+    handles.set(field, { identity: address.identity, parent: address.parent, pos })
+    return field
+  }
+
+  /** Encode ordinary patches and handle-based scalar replacements in input order. */
+  public encodePrepared (patches: readonly (JsonPatch | PreparedReplacement)[]): Uint8Array<ArrayBuffer> {
+    this.enter("encode prepared patch", true)
+    const w = acquireWriter()
+    try {
+      if (!this.hasState) { fail("POISONED", "Cannot encode patch: no session (call reset(state) first)") }
+      this.lastParent = -1
+      if (this.sessionCheck) { w.u8(this.epoch & EPOCH_MASK) }
+      for (let i = 0; i < patches.length; i++) {
+        const patch = patches[i]
+        if (typeof patch === "object" && patch !== null && "field" in patch) { this.replacePrepared(w, patch) }
+        else { this.op(w, patch) }
+      }
+      const out = w.finish()
+      this.poisoned = false
+      return out
+    } finally {
+      releaseWriter()
+      this.active = false
+    }
+  }
+
+  private replacePrepared (w: Writer, patch: PreparedReplacement): void {
+    const field = this.handles?.get(patch.field)
+    const t = this.nodes
+    if (!field || t.identities?.[field.parent] !== field.identity || t.kid(field.parent, field.pos) !== -1) {
+      fail("BAD_PATH", "Cannot encode prepared patch: stale, foreign or non-scalar field")
+    }
+    const { parent, pos } = field
+    const value = patch.value
+    const kind = typeof value
+    if (value !== null && kind !== "number" && kind !== "string" && kind !== "boolean") {
+      fail("UNSUPPORTED", "Prepared replacements require a defined scalar")
+    }
+    this.writePatchHeader(w, OP_REPLACE, parent, pos)
+
+    this.poisoned = true
+    if (typeof value === "number") { w.num(value) }
+    else if (typeof value === "string") { this.string(w, value) }
+    else { w.u8(value === null ? NULL : value ? TRUE : FALSE) }
+  }
+
   /** encodes one patch or a batch into one message and applies it to the schema */
   public encode (patch: JsonPatch | readonly JsonPatch[]): Uint8Array<ArrayBuffer> {
     this.enter("encode patch", true)
     const w = acquireWriter()
     try {
       if (!this.hasState) { fail("POISONED", "Cannot encode patch: no session (call reset(state) first)") }
-      if (this.nodes.root < 0) { fail("BAD_PATH", "Cannot encode patch: the state is not an object or array") }
       this.lastParent = -1
       if (this.sessionCheck) { w.u8(this.epoch & EPOCH_MASK) }
       if (isBatch(patch)) {
@@ -320,7 +433,23 @@ export class PatchEncoder {
 
   // ------------------------------------------------------------------ patches
 
-  private op (w: Writer, patch: JsonPatch): void {
+  private writePatchHeader (w: Writer, code: number, parent: number, pos: number): void {
+    // header: op byte, parent id, escaped index
+    const idx = pos < INDEX_ESCAPE ? pos : INDEX_ESCAPE
+    w.ensure(11) // the op byte and two varints of values below 2^31 (at most 5 bytes each)
+    if (parent === this.lastParent) {
+      w.buf[w.pos++] = (code << OP_SHIFT) | SAME_PARENT | idx
+    } else {
+      w.buf[w.pos++] = (code << OP_SHIFT) | idx
+      w.varint(parent)
+      this.lastParent = parent
+    }
+    if (idx === INDEX_ESCAPE) { w.varint(pos - INDEX_ESCAPE) }
+
+  }
+
+  private op (w: Writer, patch: JsonPatch | undefined): void {
+    if (this.nodes.root < 0) { fail("BAD_PATH", "Cannot encode patch: the state is not an object or array") }
     if (typeof patch !== "object" || patch === null) { fail("UNSUPPORTED", "Cannot encode patch: a patch must be an object") }
     // every field is read once (a patch may be a Proxy or have getters): what is encoded is what is applied
     const op = patch.op
@@ -336,23 +465,13 @@ export class PatchEncoder {
     const pos = r.pos
     if (pos < 0 && !wellFormed(r.key)) { badKey(r.key) }
     const kind = t.kind[parent]
-    if (kind === ARRAY_NODE && base === OP_ADD && t.size[parent] >= this.maxArrayLength) { tooLarge(t.size[parent] + 1, this.maxArrayLength) }
+    if (kind === ARRAY_NODE && base === OP_ADD && t.size[parent]! >= this.maxArrayLength) { tooLarge(t.size[parent]! + 1, this.maxArrayLength) }
     const oldValue = base === OP_ADD ? undefined : (patch as ReplacePatch | RemovePatch).oldValue
     const value = base === OP_REMOVE ? undefined : (patch as AddPatch | ReplacePatch).value
     const withOld = oldValue !== undefined
     const code = pos < 0 ? OP_ADD_KEY : withOld ? base + OP_OLD_OFFSET : base
 
-    // header: op byte, parent id, escaped index
-    const idx = pos < 0 ? 0 : pos < INDEX_ESCAPE ? pos : INDEX_ESCAPE
-    w.ensure(11) // the op byte and two varints of values below 2^31 (at most 5 bytes each)
-    if (parent === this.lastParent) {
-      w.buf[w.pos++] = (code << OP_SHIFT) | SAME_PARENT | idx
-    } else {
-      w.buf[w.pos++] = (code << OP_SHIFT) | idx
-      w.varint(parent)
-      this.lastParent = parent
-    }
-    if (idx === INDEX_ESCAPE) { w.varint(pos - INDEX_ESCAPE) }
+    this.writePatchHeader(w, code, parent, pos < 0 ? 0 : pos)
 
     this.poisoned = true
     if (pos < 0) {
@@ -463,7 +582,7 @@ export class PatchEncoder {
     const keys = this.keys
     const id = keys.idOf.get(key)
     if (id !== undefined) {
-      keys.refs[id]++
+      keys.refs[id]!++
       w.varint(refToken(id))
       return id
     }
@@ -492,7 +611,7 @@ export class PatchEncoder {
     }
     const r = this.registry.classify(v)
     if (r >= 0) {
-      this.createTyped(w, this.types[r], v, parent, pos)
+      this.createTyped(w, this.types[r]!, v, parent, pos)
       return
     }
     switch (r) {
@@ -500,7 +619,7 @@ export class PatchEncoder {
       case K_TOJSON: this.createJSON(w, jsonOf(v), parent, pos); return
       default:
         if (r <= K_PARTIAL) {
-          this.createPartial(w, this.types[K_PARTIAL - r], v, parent, pos)
+          this.createPartial(w, this.types[K_PARTIAL - r]!, v, parent, pos)
         } else {
           this.leaf(w, v, r)
         }
@@ -515,11 +634,11 @@ export class PatchEncoder {
     }
     const r = this.registry.classifyResult(v)
     if (r >= 0) {
-      this.createTyped(w, this.types[r], v, parent, pos)
+      this.createTyped(w, this.types[r]!, v, parent, pos)
     } else if (r === K_MAP) {
       this.createMap(w, v, parent, pos, false)
     } else if (r <= K_PARTIAL) {
-      this.createPartial(w, this.types[K_PARTIAL - r], v, parent, pos)
+      this.createPartial(w, this.types[K_PARTIAL - r]!, v, parent, pos)
     } else {
       this.leaf(w, v, r)
     }
@@ -554,7 +673,7 @@ export class PatchEncoder {
     const id = this.typedNode(w, type.index, type.props.length, parent, pos)
     const props = type.props
     for (let i = 0; i < props.length; i++) {
-      this.create(w, readProp(v, props[i]), id, i)
+      this.create(w, readProp(v, props[i]!), id, i)
     }
   }
 
@@ -564,7 +683,7 @@ export class PatchEncoder {
     const props = type.props
     const listed = listedProps(type, v)
     for (let i = 0; i < props.length; i++) {
-      this.create(w, listed[i] ? valueAt(v, props[i]) : undefined, id, i)
+      this.create(w, listed[i] ? valueAt(v, props[i]!) : undefined, id, i)
     }
   }
 
@@ -583,9 +702,12 @@ export class PatchEncoder {
   /** `json`: an own toJSON method is called (false for the result of a toJSON call) */
   private createMap (w: Writer, v: object, parent: number, pos: number, json: boolean): void {
     const c = keyCount(v)
-    if (c & TOJSON_KEY && json && hasToJSON(v)) {
-      this.createJSON(w, jsonOf(v), parent, pos)
-      return
+    if (c & TOJSON_KEY && json) {
+      const method = toJSONMethod(v)
+      if (method !== undefined) {
+        this.createJSON(w, Reflect.apply(method, v, []), parent, pos)
+        return
+      }
     }
     const n = countOf(c)
     const t = this.nodes
@@ -683,9 +805,9 @@ export class PatchEncoder {
     // n equals the schema's length, which creation and `add` keep within maxArrayLength
     this.run(id)
     w.header(FIXARRAY, ARRAY, n)
-    const kids = t.kids[id]
+    const kids = t.kids[id] as number[] | null
     for (let i = 0; i < n; i++) {
-      this.verify(w, v[i], kids === null ? -1 : kids[i], id, i)
+      this.verify(w, v[i], kids === null ? -1 : kids[i]!, id, i)
     }
   }
 
@@ -696,7 +818,7 @@ export class PatchEncoder {
   private verifyContainer (w: Writer, v: object, id: number, parent: number, pos: number, json: boolean): void {
     const t = this.nodes
     if (id >= 0 && t.kind[id] === TYPED_NODE) {
-      const type = this.types[t.type[id]]
+      const type = this.types[t.type[id]!]!
       // the usual case: the keys are the props in declaration order (so none is outside the type, and property
       // access reads what for…in lists); a type with a "toJSON" prop takes the general case
       if (!type.json && keysInOrder(v, type.props) === type.props.length) {
@@ -707,20 +829,24 @@ export class PatchEncoder {
       }
       return
     }
-    const c = keyCount(v)
-    if (json && c & TOJSON_KEY && hasToJSON(v)) {
-      this.verifyJSON(w, jsonOf(v), id, parent, pos)
-      return
+    const keys = new Set<string>()
+    for (const key in v) { keys.add(key) }
+    if (json && keys.has("toJSON")) {
+      const method = toJSONMethod(v)
+      if (method !== undefined) {
+        this.verifyJSON(w, Reflect.apply(method, v, []), id, parent, pos)
+        return
+      }
     }
     if (id < 0 || t.kind[id] !== MAP_NODE) { this.mismatch(parent, pos) }
-    this.verifyMap(w, v, id, countOf(c))
+    this.verifyMap(w, v, id, keys)
   }
 
   /** a typed object's props by property access, by generated code once the type is used enough */
   private verifyProps (w: Writer, type: TypeInfo, v: object, id: number): void {
     const f = this.codegen ? type.verify : null
     if (f !== null) {
-      f(this, w, v, id, this.nodes.kids[id])
+      f(this, w, v, id, this.nodes.kids[id]!)
     } else {
       if (this.codegen && ++type.uses >= COMPILE_AFTER && !type.interpreted) { type.verify = compileVerify(type) }
       this.verifyTyped(w, type, v, id, null)
@@ -740,9 +866,12 @@ export class PatchEncoder {
       if (k === "toJSON") { toJSON = true }
       if (!type.propIndex.has(k)) { extra = true }
     }
-    if (json && toJSON && hasToJSON(v)) {
-      this.verifyJSON(w, jsonOf(v), id, parent, pos)
-      return
+    if (json && toJSON) {
+      const method = toJSONMethod(v)
+      if (method !== undefined) {
+        this.verifyJSON(w, Reflect.apply(method, v, []), id, parent, pos)
+        return
+      }
     }
     this.run(id)
     if (n === type.props.length && !extra || plainProto(v)) {
@@ -759,10 +888,10 @@ export class PatchEncoder {
   private verifyTyped (w: Writer, type: TypeInfo, v: object, id: number, listed: boolean[] | null): void {
     w.typed(type.index)
     const props = type.props
-    const kids = this.nodes.kids[id]
+    const kids = this.nodes.kids[id] as number[] | null
     for (let i = 0; i < props.length; i++) {
-      const x = listed === null ? readProp(v, props[i]) : listed[i] ? valueAt(v, props[i]) : undefined
-      this.verify(w, x, kids === null ? -1 : kids[i], id, i)
+      const x = listed === null ? readProp(v, props[i]!) : listed[i] ? valueAt(v, props[i]!) : undefined
+      this.verify(w, x, kids === null ? -1 : kids[i]!, id, i)
     }
   }
 
@@ -774,37 +903,31 @@ export class PatchEncoder {
     }
   }
 
-  private verifyMap (w: Writer, v: object, id: number, n: number): void {
+  private verifyMap (w: Writer, v: object, id: number, suppliedKeys: Set<string>): void {
     const t = this.nodes
     const m = t.mapOf(id)
     const keys = m.keys
     const keyIds = m.keyIds
-    const kids = t.kids[id]
+    const kids = t.kids[id] as number[] | null
     this.run(id)
     w.header(FIXMAP, MAP, keys.length)
-    let present = 0
     for (let s = 0; s < keys.length; s++) {
       const key = keys[s]
       if (key === undefined) {
         w.u8(KEY_HOLE)
         continue
       }
-      if (keyIds[s] >= 0) {
-        w.varint(refToken(keyIds[s]))
+      if (keyIds[s]! >= 0) {
+        w.varint(refToken(keyIds[s]!))
       } else {
         this.literalKey(w, key)
       }
-      // a schema key need not be in the state: "__proto__" as for…in would list it (never the prototype), as the map
-      // paths read it; the other keys through valueAt, the load that the map paths share (readProp's measured +3% here)
-      const x = key === "__proto__" ? protoKeyValue(v) : valueAt(v, key)
-      if (x !== undefined) { present++ }
-      this.verify(w, x, kids === null ? -1 : kids[s], id, s)
+      const x = suppliedKeys.delete(key) ? valueAt(v, key) : undefined
+      this.verify(w, x, kids === null ? -1 : kids[s]!, id, s)
     }
-    if (present !== n) {
-      for (const k in v) {
-        if (!dropped(valueAt(v, k)) && t.slotOf(id, k) < 0) {
-          fail("OUT_OF_SYNC", `Cannot encode snapshot: key "${k}" is not in the schema on path ${this.pathTo(t.parent[id], t.pos[id])} (pass the state the encoded patches produced)`)
-        }
+    for (const k of suppliedKeys) {
+      if (!dropped(valueAt(v, k))) {
+        fail("OUT_OF_SYNC", `Cannot encode snapshot: key "${k}" is not in the schema on path ${this.pathTo(t.parent[id]!, t.pos[id]!)} (pass the state the encoded patches produced)`)
       }
     }
   }
@@ -829,7 +952,7 @@ export class PatchEncoder {
   private flushRun (): void {
     if (this.runEnd < 0) { return }
     const i = 2 * this.nRuns
-    this.runs[i + 1] = this.runEnd - this.runs[i]
+    this.runs[i + 1] = this.runEnd - this.runs[i]!
     this.nRuns++
     if (2 * this.nRuns + 2 > this.runs.length) {
       const next = new Int32Array(this.runs.length * 2)
@@ -843,7 +966,7 @@ export class PatchEncoder {
   private pathTo (parent: number, pos: number): string {
     if (parent < 0) { return "" }
     const t = this.nodes
-    return this.pathTo(t.parent[parent], t.pos[parent]) + "/" + t.segment(this.types, parent, pos)
+    return this.pathTo(t.parent[parent]!, t.pos[parent]!) + "/" + t.segment(this.types, parent, pos)
   }
 
   // ------------------------------------------------------------------ detached mode (oldValue, encodeValue)
@@ -883,15 +1006,15 @@ export class PatchEncoder {
 
   private detachedObject (w: Writer, v: object, r: number, json: boolean): void {
     if (r >= 0) {
-      const props = this.types[r].props
+      const props = this.types[r]!.props
       if (++this.depth > MAX_DEPTH) { tooDeep("encode value") }
       w.typed(r)
-      for (let i = 0; i < props.length; i++) { this.detached(w, readProp(v, props[i])) }
+      for (let i = 0; i < props.length; i++) { this.detached(w, readProp(v, props[i]!)) }
       this.depth--
     } else if (r === K_MAP) {
       this.detachedMap(w, v, json)
     } else if (r <= K_PARTIAL) {
-      this.detachedPartial(w, this.types[K_PARTIAL - r], v)
+      this.detachedPartial(w, this.types[K_PARTIAL - r]!, v)
     } else {
       this.leaf(w, v, r)
     }
@@ -903,15 +1026,18 @@ export class PatchEncoder {
     const listed = listedProps(type, v)
     if (++this.depth > MAX_DEPTH) { tooDeep("encode value") }
     w.typed(type.index)
-    for (let i = 0; i < props.length; i++) { this.detached(w, listed[i] ? valueAt(v, props[i]) : undefined) }
+    for (let i = 0; i < props.length; i++) { this.detached(w, listed[i] ? valueAt(v, props[i]!) : undefined) }
     this.depth--
   }
 
   private detachedMap (w: Writer, v: object, json: boolean): void {
     const c = keyCount(v)
-    if (c & TOJSON_KEY && json && hasToJSON(v)) {
-      this.detachedJSON(w, jsonOf(v))
-      return
+    if (c & TOJSON_KEY && json) {
+      const method = toJSONMethod(v)
+      if (method !== undefined) {
+        this.detachedJSON(w, Reflect.apply(method, v, []))
+        return
+      }
     }
     const n = countOf(c)
     if (++this.depth > MAX_DEPTH) { tooDeep("encode value") }
@@ -969,7 +1095,7 @@ export class PatchEncoder {
     let holes = 0
     if (flags & F_IDS) {
       let end = 0
-      for (let i = 0; i < 2 * this.nRuns; i += 2) { end = Math.max(end, this.runs[i] + this.runs[i + 1]) }
+      for (let i = 0; i < 2 * this.nRuns; i += 2) { end = Math.max(end, this.runs[i]! + this.runs[i + 1]!) }
       holes = end - t.live
       trailer = new Writer(64, false)
       trailer.varint(end)

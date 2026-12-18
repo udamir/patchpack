@@ -36,10 +36,10 @@ jobs:
       # the packed package as consumers resolve it: types in every module mode (attw), package.json and files (publint)
       - run: pnpm exec attw "$RUNNER_TEMP"/patchpack-*.tgz
       - run: pnpm exec publint --pack false --strict
-      # the packed package's types as a consumer type-checks them, with the oldest supported TypeScript and the latest
-      - name: consumer type check (TypeScript 5.7 and latest)
+      # the packed package's types as a consumer type-checks them, with the oldest supported TypeScript and the project compiler
+      - name: consumer type check (TypeScript 5.7 and 7)
         run: |
-          for ts in 5.7 latest; do
+          for ts in 5.7 7.0.2; do
             dir="$RUNNER_TEMP/consumer-ts-$ts"
             mkdir -p "$dir"
             cp tests/consumer/consumer.ts tests/consumer/tsconfig.json "$dir"

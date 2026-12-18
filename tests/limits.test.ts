@@ -1,8 +1,8 @@
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from "vite-plus/test"
 import { setFlagsFromString } from "node:v8"
 import { runInNewContext } from "node:vm"
 
-import { PatchEncoder, PatchDecoder, encodeValue, decodeValue, type JsonPatch } from "../index"
+import { PatchEncoder, PatchDecoder, encodeValue, decodeValue, type JsonPatch } from "../src/index"
 import { MAX_DEPTH } from "../src/codec/tags"
 import { Writer, allocBytes, varintSize } from "../src/codec/writer"
 import { CHUNK } from "../src/limits"

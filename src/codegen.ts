@@ -1,4 +1,4 @@
-import type { TypeInfo } from "./schema/types"
+import type { TypeInfo } from "./schema/descriptor"
 import type { Writer } from "./codec/writer"
 import { MAX_CACHED, MAX_COMPILED_PEER_JSON } from "./limits"
 

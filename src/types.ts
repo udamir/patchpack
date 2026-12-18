@@ -30,6 +30,27 @@ export interface RemovePatch {
 
 /** a JSON Patch (RFC 6902) operation that patchpack encodes */
 export type JsonPatch = AddPatch | ReplacePatch | RemovePatch
+declare const preparedField: unique symbol
+
+/** An opaque reference to a scalar slot on one encoder's live typed object. */
+export interface PreparedField {
+  readonly [preparedField]: true
+}
+
+declare const preparedObject: unique symbol
+
+/** An opaque reference to one encoder's live typed object. */
+export interface PreparedObject {
+  readonly [preparedObject]: true
+}
+
+export type PreparedValue = null | boolean | number | string
+
+export interface PreparedReplacement {
+  readonly field: PreparedField
+  readonly value: PreparedValue
+}
+
 export type JsonPatchOp = JsonPatch["op"]
 
 /**

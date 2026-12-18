@@ -1,7 +1,7 @@
 import { IdHeap } from "./heap"
 import { escapeKey } from "./pointer"
 import type { KeyTable } from "./keys"
-import type { TypeInfo } from "./types"
+import type { TypeInfo } from "./descriptor"
 import { SCAN_SLOTS } from "../limits"
 import { MAX_DEPTH, COMPACT_MIN_HOLES } from "../codec/tags"
 import { fail } from "../errors"
@@ -67,6 +67,8 @@ export class NodeTable {
   /** child id per position, -1 = primitive, ABSENT = absent prop or map value; created when first needed */
   public kids: Array<number[] | null>
   public maps: Array<MapInfo | null>
+  /** Server-side lifetime tokens for prepared fields, allocated only when requested. */
+  public identities: Array<object | undefined> | null = null
   /**
    * Client path cache: a node's JSON pointer, computed at `pathAt` (a `clock` value). A path changes only when an
    * array on it shifts positions (a middle insert or remove; map and typed segments are fixed), so a cached path is
@@ -76,6 +78,7 @@ export class NodeTable {
    * costs the number of arrays on the path, not its depth. The encoder has no path cache (`paths` and `suffix` stay
    * empty).
    */
+  public refs: Array<object | undefined> | null = null
   public paths: Array<string | null>
   public suffix: Array<string | null>
   public pathAt: Int32Array
@@ -128,6 +131,7 @@ export class NodeTable {
 
   /** forgets every node; every id ever used is below nextId (a snapshot sets nextId before it creates nodes) */
   public clear (): void {
+    this.identities?.fill(undefined)
     this.kind.fill(0, 0, this.nextId)
     this.kids.fill(null, 0, this.nextId)
     this.maps.fill(null, 0, this.nextId)
@@ -174,13 +178,13 @@ export class NodeTable {
 
   /** creates a node at a given id (`nextFree()` or a snapshot id) and links it into its parent */
   public init (id: number, kind: number, type: number, size: number, parent: number, pos: number): void {
-    const depth = parent < 0 ? 0 : this.depth[parent] + 1
+    const depth = parent < 0 ? 0 : this.depth[parent]! + 1
     if (depth >= MAX_DEPTH) { tooDeep(this.what) }
     this.kind[id] = kind
     this.type[id] = type
     this.size[id] = size
     this.parent[id] = parent
-    this.pos[id] = pos
+    this.pos[id]! = pos
     this.depth[id] = depth
     this.live++
     if (kind === MAP_NODE) { this.maps[id] = NO_SLOTS }
@@ -199,16 +203,20 @@ export class NodeTable {
     return this.maps[id]!
   }
 
-  /** child id at a position, -1 if none, ABSENT for an absent prop or map value */
+  /**
+   * Live node IDs refer to initialized rows in every parallel column. A null
+   * children row represents all scalar positions. Callers validate wire slots
+   * or iterate the live row, so indexed reads within it are dense.
+   */
   public kid (id: number, pos: number): number {
-    const k = this.kids[id]
-    return k === null ? -1 : k[pos]
+    const k = this.kids[id] as number[] | null
+    return k === null ? -1 : k[pos]!
   }
 
   public setKid (id: number, pos: number, child: number): void {
-    let k = this.kids[id]
+    let k = this.kids[id] as number[] | null
     if (k === null) {
-      const n = this.kind[id] === MAP_NODE ? this.mapOf(id).keys.length : this.size[id]
+      const n = this.kind[id]! === MAP_NODE ? this.mapOf(id).keys.length : this.size[id]!
       k = this.kids[id] = new Array<number>(n).fill(-1)
     }
     k[pos] = child
@@ -216,9 +224,9 @@ export class NodeTable {
 
   /** frees the child subtree at a position, if any, and clears an absent mark */
   public clearKid (id: number, pos: number): void {
-    const k = this.kids[id]
-    if (k !== null && k[pos] !== -1) {
-      if (k[pos] >= 0) { this.free(k[pos]) }
+    const k = this.kids[id] as number[] | null
+    if (k !== null && k[pos]! !== -1) {
+      if (k[pos]! >= 0) { this.free(k[pos]!) }
       k[pos] = -1
     }
   }
@@ -229,15 +237,15 @@ export class NodeTable {
     stack[0] = id
     let sp = 1
     while (sp > 0) {
-      const n = stack[--sp]
-      const k = this.kids[n]
+      const n = stack[--sp]!
+      const k = this.kids[n] as number[] | null
       if (k !== null) {
         for (let i = 0; i < k.length; i++) {
-          if (k[i] >= 0) {
+          if (k[i]! >= 0) {
             if (sp === stack.length) {
               const next = new Int32Array(sp * 2); next.set(stack); stack = this.stack = next
             }
-            stack[sp++] = k[i]
+            stack[sp++] = k[i]!
           }
         }
         this.kids[n] = null
@@ -245,10 +253,12 @@ export class NodeTable {
       if (this.kind[n] === MAP_NODE) {
         const keyIds = this.mapOf(n).keyIds
         for (let i = 0; i < keyIds.length; i++) {
-          if (keyIds[i] >= 0) { this.keys.release(keyIds[i]) }
+          if (keyIds[i]! >= 0) { this.keys.release(keyIds[i]!) }
         }
         this.maps[n] = null
       }
+      if (this.identities) { this.identities[n] = undefined }
+      if (this.refs) { this.refs[n] = undefined }
       this.kind[n] = FREE
       if (!this.server) {
         this.paths[n] = null
@@ -263,8 +273,8 @@ export class NodeTable {
 
   /** inserts an empty position at i (0 <= i <= size) */
   public arrayInsert (id: number, i: number): void {
-    const n = this.size[id]++
-    const k = this.kids[id]
+    const n = this.size[id]!++
+    const k = this.kids[id] as number[] | null
     if (k === null) { return }
     if (i === n) { k.push(-1); return }
     k.splice(i, 0, -1)
@@ -274,8 +284,8 @@ export class NodeTable {
 
   /** removes position i (its subtree must be freed already) */
   public arrayRemove (id: number, i: number): void {
-    this.size[id]--
-    const k = this.kids[id]
+    this.size[id]!--
+    const k = this.kids[id] as number[] | null
     if (k === null) { return }
     if (i === k.length - 1) { k.pop(); return }
     k.splice(i, 1)
@@ -299,7 +309,7 @@ export class NodeTable {
   private reindex (k: number[], from: number): void {
     const pos = this.pos
     for (let j = from; j < k.length; j++) {
-      const c = k[j]
+      const c = k[j]!
       if (c >= 0) { pos[c] = j }
     }
   }
@@ -309,7 +319,7 @@ export class NodeTable {
   /** JSON pointer segment of a position */
   public segment (types: readonly TypeInfo[], parent: number, pos: number): string {
     const kind = this.kind[parent]
-    if (kind === TYPED_NODE) { return types[this.type[parent]].esc[pos] }
+    if (kind === TYPED_NODE) { return types[this.type[parent]!]!.esc[pos]! }
     if (kind === MAP_NODE) { return escapeKey(this.mapOf(parent).keys[pos]!) }
     return "" + pos
   }
@@ -320,13 +330,13 @@ export class NodeTable {
    */
   public pathValid (id: number): boolean {
     // the caller has checked the common case: no array shifted since (pathAt[id] === clock)
-    let at = this.pathAt[id]
-    let e = this.pathElem[id]
+    let at = this.pathAt[id]!
+    let e = this.pathElem[id]!
     while (e >= 0) {
-      const a = this.parent[e]
-      if (this.shiftedAt[a] > at || this.pathAt[a] > at) { return false }
-      at = this.pathAt[a]
-      e = this.pathElem[a]
+      const a = this.parent[e]!
+      if (this.shiftedAt[a]! > at || this.pathAt[a]! > at) { return false }
+      at = this.pathAt[a]!
+      e = this.pathElem[a]!
     }
     return true
   }
@@ -337,16 +347,16 @@ export class NodeTable {
    */
   public computePath (types: readonly TypeInfo[], id: number): string {
     const suffix = this.suffix[id] ?? this.computeSuffix(types, id)
-    const e = this.pathElem[id]
+    const e = this.pathElem[id]!
     let path: string
     if (e < 0) {
       // no array above: the fixed suffix
       path = suffix
     } else {
-      const a = this.parent[e]
-      const above = a === this.root ? "" : this.paths[a]
+      const a = this.parent[e]!
+      const above = a === this.root ? "" : this.paths[a] as string | null
       // the common case: the array's path is current (computed at this clock)
-      if (above === null || a !== this.root && this.pathAt[a] !== this.clock) { return this.rebuildPath(types, id) }
+      if (above === null || a !== this.root && this.pathAt[a]! !== this.clock) { return this.rebuildPath(types, id) }
       path = above + "/" + this.pos[e] + suffix
     }
     this.setPath(id, path)
@@ -371,7 +381,7 @@ export class NodeTable {
         const next = new Int32Array(n * 2); next.set(chain); chain = this.chain = next
       }
       chain[n++] = c
-      const e = this.pathElem[c]
+      const e = this.pathElem[c]!
       if (e < 0) {
         // no array above: the path is the fixed suffix (a cached one keeps its clock, so paths below stay valid)
         n--
@@ -379,10 +389,10 @@ export class NodeTable {
         if (this.paths[c] === null) { this.setPath(c, above) }
         break
       }
-      const a = this.parent[e]
+      const a = this.parent[e]!
       if (a === this.root) { break }
-      const p = this.paths[a]
-      if (p !== null && this.pathAt[a] === this.clock) {
+      const p = this.paths[a] as string | null
+      if (p !== null && this.pathAt[a]! === this.clock) {
         above = p
         break
       }
@@ -390,11 +400,11 @@ export class NodeTable {
     }
     // `above` is the current path of the array of chain[n - 1]; down the chain, each node's array is chain[i + 1]
     while (n > 0) {
-      c = chain[--n]
-      const e = this.pathElem[c]
-      const a = this.parent[e]
-      const cached = this.paths[c]
-      if (cached !== null && this.shiftedAt[a] <= this.pathAt[c] && this.pathAt[a] <= this.pathAt[c]) {
+      c = chain[--n]!
+      const e = this.pathElem[c]!
+      const a = this.parent[e]!
+      const cached = this.paths[c] as string | null
+      if (cached !== null && this.shiftedAt[a]! <= this.pathAt[c]! && this.pathAt[a]! <= this.pathAt[c]!) {
         above = cached
       } else {
         above = above + "/" + this.pos[e] + this.suffix[c]!
@@ -412,18 +422,18 @@ export class NodeTable {
 
   /** sets pathElem and suffix of a node (and of its ancestors below its nearest array, once per node) */
   private computeSuffix (types: readonly TypeInfo[], id: number): string {
-    const p = this.parent[id]
+    const p = this.parent[id]!
     let suffix: string
     if (this.kind[p] === ARRAY_NODE) {
       this.pathElem[id] = id
       suffix = ""
     } else if (p === this.root) {
       this.pathElem[id] = -1
-      suffix = "/" + this.segment(types, p, this.pos[id])
+      suffix = "/" + this.segment(types, p, this.pos[id]!)
     } else {
       const above = this.suffix[p] ?? this.computeSuffix(types, p)
-      this.pathElem[id] = this.pathElem[p]
-      suffix = above + "/" + this.segment(types, p, this.pos[id])
+      this.pathElem[id] = this.pathElem[p]!
+      suffix = above + "/" + this.segment(types, p, this.pos[id]!)
     }
     this.suffix[id] = suffix
     return suffix
@@ -443,7 +453,7 @@ export class NodeTable {
     const slot = m.keys.length
     m.keys.push(key)
     m.keyIds.push(keyId)
-    const k = this.kids[id]
+    const k = this.kids[id] as number[] | null
     if (k !== null) { k.push(-1) }
     if (this.server) {
       if (m.slotOf !== null) {
@@ -461,7 +471,7 @@ export class NodeTable {
     m.keys.push(undefined)
     m.keyIds.push(-1)
     m.holes++
-    const k = this.kids[id]
+    const k = this.kids[id] as number[] | null
     if (k !== null) { k.push(-1) }
   }
 
@@ -489,7 +499,7 @@ export class NodeTable {
   public mapRemove (id: number, slot: number): void {
     const m = this.mapOf(id)
     if (m.slotOf !== null) { m.slotOf.delete(m.keys[slot]!) }
-    if (m.keyIds[slot] >= 0) { this.keys.release(m.keyIds[slot]) }
+    if (m.keyIds[slot]! >= 0) { this.keys.release(m.keyIds[slot]!) }
     m.keys[slot] = undefined
     m.keyIds[slot] = -1
     m.holes++
@@ -499,15 +509,15 @@ export class NodeTable {
   private compact (id: number, m: MapInfo): void {
     const keys: Array<string | undefined> = []
     const keyIds: number[] = []
-    const old = this.kids[id]
+    const old = this.kids[id] as number[] | null
     const kids: number[] = []
     for (let s = 0; s < m.keys.length; s++) {
       if (m.keys[s] === undefined) { continue }
       const slot = keys.length
       keys.push(m.keys[s])
-      keyIds.push(m.keyIds[s])
+      keyIds.push(m.keyIds[s]!)
       if (old !== null) {
-        const c = old[s]
+        const c = old[s]!
         kids.push(c)
         if (c >= 0) { this.pos[c] = slot }
       }

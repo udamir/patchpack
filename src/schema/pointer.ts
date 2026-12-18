@@ -6,4 +6,5 @@ export const escapeKey = (key: string): string =>
 
 /** unescapes a segment; returns undefined for an invalid escape ("~" not followed by 0 or 1) */
 export const unescapeKey = (segment: string): string | undefined =>
-  /~(?![01])/.test(segment) ? undefined : segment.replace(/~1/g, "/").replace(/~0/g, "~")
+  segment.indexOf("~") < 0 ? segment
+    : /~(?![01])/.test(segment) ? undefined : segment.replace(/~1/g, "/").replace(/~0/g, "~")

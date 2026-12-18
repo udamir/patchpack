@@ -1,9 +1,9 @@
 // Shared test helpers: hex bytes, a reference JSON Patch model and the whole-schema comparison of an encoder and
 // a decoder (node table, map slots, key table, free ids).
 
-import { expect } from "vitest"
+import { expect } from "vite-plus/test"
 import type fc from "fast-check"
-import { PatchpackError, PatchDecoder, type PatchEncoder, type JsonPatch, type PatchpackErrorCode } from "../index"
+import { PatchpackError, PatchDecoder, type PatchEncoder, type JsonPatch, type PatchpackErrorCode } from "../src/index"
 import { FREE, MAP_NODE as MAP } from "../src/schema/nodes"
 import { freeIdAllowance } from "../src/codec/tags"
 
@@ -26,7 +26,7 @@ export const varint = (v: number): string => {
 /**
  * Seeds and run lengths (environment variables):
  * - SEED: the seed of every fast-check run and of the encoders' starting epochs in seeded tests; random when unset.
- *   A failure prints it ("seed: N"): `SEED=N pnpm vitest run <file> -t "<test>"` replays it exactly.
+ *   A failure prints it ("seed: N"): `SEED=N pnpm exec vp test run <file> -t "<test>"` replays it exactly.
  * - FUZZ_RUNS (tests/fuzz.test.ts, default 50 000) and PROP_RUNS (tests/patchpack.property.test.ts, default 2 000):
  *   longer runs.
  */

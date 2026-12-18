@@ -1,6 +1,6 @@
 import { PatchEncoder } from "./encoder"
 import { PatchDecoder } from "./decoder"
-import { TypeRegistry } from "./schema/types"
+import { TypeRegistry } from "./schema/registry"
 import { encodeValue, decodeValue } from "./value"
 import { fail, PatchpackError } from "./errors"
 import type { JsonPatch, TypeDefs, BinaryInput } from "./types"

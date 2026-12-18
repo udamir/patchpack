@@ -1,9 +1,9 @@
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from "vite-plus/test"
 import { runInNewContext } from "node:vm"
 import { buildSync } from "esbuild"
 import { fileURLToPath } from "node:url"
 
-import { PatchEncoder, PatchDecoder, PatchPack, encodeValue, decodeValue } from "../index"
+import { PatchEncoder, PatchDecoder, PatchPack, encodeValue, decodeValue } from "../src/index"
 import { COMPILE_AFTER, MAX_SHAPES } from "../src/limits"
 import { MAX_DEPTH } from "../src/codec/tags"
 import { options } from "../scripts/build-browser.mjs"
@@ -548,7 +548,7 @@ describe("decoded keys are own properties in a bundle that is not strict mode", 
   // a consumer's bundle of the package as an iife (or cjs) has no "use strict": assigning a read-only property of a
   // frozen Object.prototype there does nothing instead of throwing
   const code = buildSync({
-    entryPoints: [fileURLToPath(new URL("../index.ts", import.meta.url))], bundle: true, format: "iife", globalName: "sloppy", platform: "neutral", write: false,
+    entryPoints: [fileURLToPath(new URL("../src/index.ts", import.meta.url))], bundle: true, format: "iife", globalName: "sloppy", platform: "neutral", write: false,
     // the package's JavaScript as a consumer bundles it (the repository's tsconfig would make esbuild add "use strict")
     tsconfigRaw: { compilerOptions: { alwaysStrict: false } },
   }).outputFiles[0]!.text
@@ -1025,7 +1025,7 @@ describe("a polluted Object.prototype (get and set added to it)", () => {
       contents: "import { PatchEncoder, PatchDecoder, PatchpackError, encodeValue, decodeValue } from \"./index\"\n"
         // into an object of this realm (a property of the context's global would be defined by node:vm with a polluted descriptor)
         + "out.polluted = { PatchEncoder, PatchDecoder, PatchpackError, encodeValue, decodeValue }",
-      resolveDir: fileURLToPath(new URL("..", import.meta.url)),
+      resolveDir: fileURLToPath(new URL("../src", import.meta.url)),
       loader: "ts",
     },
     bundle: true, format: "iife", platform: "neutral", write: false,

@@ -3,14 +3,14 @@
 // client states and the whole schema (compareSchema) are compared after every batch. A twin encoder with the
 // opposite codegen setting gets the same calls and must give identical bytes, errors and schema.
 //
-// PROP_RUNS=20000 pnpm vitest run tests/patchpack.property.test.ts --testTimeout=0   longer run
+// PROP_RUNS=20000 pnpm exec vp test run tests/patchpack.property.test.ts --testTimeout=0   longer run
 // SEED=123 ...                                                        replay a failure (the seed is in the error; see helpers.ts)
 // Values are compared as canon(...) with toStrictEqual: an own "constructor" key defeats toStrictEqual's type check.
 
-import { describe, test, expect, beforeEach } from "vitest"
+import { describe, test, expect, beforeEach } from "vite-plus/test"
 import fc from "fast-check"
 
-import { PatchEncoder, PatchDecoder, PatchpackError, type JsonPatch, type SnapshotOptions } from "../index"
+import { applyDecodedPatches, PatchEncoder, PatchDecoder, PatchpackError, type JsonPatch, type SnapshotOptions } from "../src/index"
 import { setEpochSource } from "../src/encoder"
 import { clone, norm, canon, pointer, segments, getAt, applyPatch, isContainer, compareSchema, expectSameStats, fcParams, seededEpochs } from "./helpers"
 
@@ -297,8 +297,8 @@ const run = (codegen: boolean, maxKeys: number, sessionCheck: boolean, initial: 
     for (const c of clients) {
       const decoded = c.dec.decode(encoded)
       expect(canon(decoded)).toStrictEqual(canon(wanted))
-      for (const p of decoded) { applyPatch(c.state, p) }
-      expect(canon(norm(c.state))).toStrictEqual(canon(norm(state)))
+      applyDecodedPatches(c.state, decoded)
+      expect(canon(c.state)).toStrictEqual(canon(norm(state)))
       expectSameStats(c.dec, real)
       compareSchema(real, c.dec, "after a batch")
     }

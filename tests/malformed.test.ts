@@ -1,6 +1,6 @@
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from "vite-plus/test"
 
-import { PatchEncoder, PatchDecoder, PatchPack } from "../index"
+import { PatchEncoder, PatchDecoder, PatchPack } from "../src/index"
 import { cachedFunctions } from "../src/codegen"
 import { COMPILE_AFTER, MAX_CACHED } from "../src/limits"
 import { bytes } from "./helpers"

@@ -10,9 +10,11 @@ import { buildBrowser } from "./build-browser.mjs"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const require = createRequire(import.meta.url)
+const compilerManifest = require.resolve("typescript/package.json")
+const compiler = resolve(dirname(compilerManifest), require(compilerManifest).bin.tsc)
 
 rmSync(root + "dist", { recursive: true, force: true })
-execFileSync(process.execPath, [require.resolve("typescript/bin/tsc"), "-p", root + "tsconfig.build.json"], { stdio: "inherit" })
+execFileSync(process.execPath, [compiler, "-p", root + "tsconfig.build.json"], { stdio: "inherit" })
 
 // keep only the declarations reachable from the entry (the internal modules are bundled, not part of the API):
 // `from "./x"` (import / export) and `import("./x")` (inline type imports)
@@ -37,7 +39,7 @@ const prune = (dir) => {
 prune(root + "dist")
 
 const npm = {
-  entryPoints: [root + "index.ts"],
+  entryPoints: [root + "src/index.ts"],
   bundle: true,
   target: "es2020",
   platform: "neutral",

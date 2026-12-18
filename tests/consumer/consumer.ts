@@ -1,10 +1,10 @@
 // A consumer of the packed package (CI: type-checked with the oldest supported TypeScript and the latest, against
 // the tarball). It is not part of the test suite: it imports "patchpack" as an installed dependency.
 import {
-  PatchEncoder, PatchDecoder, PatchPack, PatchpackError, encodeValue, decodeValue,
+  PatchEncoder, PatchDecoder, PatchPack, PatchpackError, applyDecodedPatches, encodeValue, decodeValue,
   type JsonPatch, type AddPatch, type ReplacePatch, type RemovePatch, type BinaryInput, type EncoderOptions,
   type DecoderOptions, type ValueOptions, type SnapshotOptions, type CodecStats, type TypeDef, type TypeDefs, type PatchpackErrorCode,
-  type JsonPatchOp,
+  type JsonPatchOp, type PreparedField, type PreparedObject, type PreparedReplacement,
 } from "patchpack"
 import * as entry from "patchpack"
 
@@ -65,6 +65,7 @@ for (const p of patches) {
   if (p.op !== "remove") { const value: unknown = p.value; void value }
   if (p.op !== "add") { const old: unknown = p.oldValue; void old }
 }
+applyDecodedPatches(typed, patches)
 const add: AddPatch = { op: "add", path: "/x", value: 1 }
 const replace: ReplacePatch = { op: "replace", path: "/x", value: 1, oldValue: undefined }
 const remove: RemovePatch = { op: "remove", path: "/x" }
@@ -103,12 +104,18 @@ assertType<Equal<Shape<PatchEncoder>, {
   readonly stats: CodecStats
   reset: (state: unknown, options?: SnapshotOptions) => Uint8Array<ArrayBuffer>
   snapshot: (state: unknown, options?: SnapshotOptions) => Uint8Array<ArrayBuffer>
+  prepareField: (path: string) => PreparedField | undefined
+  prepareObject: (path: string) => PreparedObject | undefined
+  prepareObjectField: (object: PreparedObject, key: string) => PreparedField | undefined
+  encodePrepared: (patches: readonly (JsonPatch | PreparedReplacement)[]) => Uint8Array<ArrayBuffer>
   encode: (patch: JsonPatch | readonly JsonPatch[]) => Uint8Array<ArrayBuffer>
   encodeValue: (value: unknown) => Uint8Array<ArrayBuffer>
 }>>()
 assertType<Equal<Shape<PatchDecoder>, {
   readonly stats: CodecStats
   decodeState: <T = unknown>(input: BinaryInput) => T
+  bindState: <T = unknown>(message: BinaryInput) => T
+  applyBound: (message: BinaryInput, onChange?: (target: object, key: string | number) => void) => void
   decode: (message: BinaryInput) => JsonPatch[]
   decodeValue: <T = unknown>(input: BinaryInput) => T
 }>>()
@@ -134,7 +141,8 @@ assertType<Equal<Omit<Shape<typeof PatchpackError>, keyof ErrorConstructor>, {}>
 assertType<Equal<Shape<typeof PatchpackError>["prototype"], PatchpackError>>()
 // every value export by name: one added or removed fails this (type-only exports cannot be enumerated: each type is
 // imported and asserted above or below by itself)
-assertType<Equal<keyof typeof entry, "PatchEncoder" | "PatchDecoder" | "PatchPack" | "PatchpackError" | "encodeValue" | "decodeValue">>()
+assertType<Equal<keyof typeof entry, "PatchEncoder" | "PatchDecoder" | "PatchPack" | "PatchpackError" | "applyDecodedPatches" | "encodeValue" | "decodeValue">>()
+assertType<Equal<typeof applyDecodedPatches, (state: unknown, patches: readonly JsonPatch[]) => void>>()
 // an Error (its members as the TypeScript lib declares them) with a read-only code
 assertType<Equal<Omit<PatchpackError, keyof Error>, { readonly code: PatchpackErrorCode }>>()
 assertType<Equal<Pick<PatchpackError, keyof Error>, Pick<Error, keyof Error>>>()
@@ -184,3 +192,19 @@ try {
 }
 void users
 void stats
+
+
+// Prepared capabilities cannot be fabricated or substituted for one another.
+const preparedObject = enc.prepareObject("/users/0")!
+const preparedField = enc.prepareObjectField(preparedObject, "age")!
+enc.encodePrepared([{ field: preparedField, value: true }, { op: "replace", path: "/p/x", value: 2 }])
+// @ts-expect-error an object handle is not an address for a field
+enc.encodePrepared([{ field: preparedObject, value: 2 }])
+// @ts-expect-error prepared replacements require a scalar
+enc.encodePrepared([{ field: preparedField, value: {} }])
+// @ts-expect-error a field handle is not interchangeable with an object handle
+enc.prepareObjectField(preparedField, "age")
+dec.applyBound(input, (target, key) => {
+  assertType<Equal<typeof target, object>>()
+  assertType<Equal<typeof key, string | number>>()
+})

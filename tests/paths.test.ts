@@ -1,6 +1,6 @@
-import { describe, test, expect, vi } from "vitest"
+import { describe, test, expect, vi } from "vite-plus/test"
 
-import { PatchEncoder, PatchDecoder, type JsonPatch } from "../index"
+import { PatchEncoder, PatchDecoder, type JsonPatch } from "../src/index"
 import { MAX_CLOCK, NodeTable } from "../src/schema/nodes"
 import { MAX_DEPTH } from "../src/codec/tags"
 import { bytes, errorOf, compareSchema, internals } from "./helpers"

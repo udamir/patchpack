@@ -1,6 +1,6 @@
-import { describe, test, expect, vi } from "vitest"
+import { describe, test, expect, vi } from "vite-plus/test"
 
-import { PatchEncoder, PatchDecoder, PatchPack } from "../index"
+import { PatchEncoder, PatchDecoder, PatchPack } from "../src/index"
 import { setEpochSource } from "../src/encoder"
 import { hex, errorOf, internals } from "./helpers"
 

@@ -1,6 +1,6 @@
 import { PatchEncoder } from "./encoder"
 import { PatchDecoder } from "./decoder"
-import { TypeRegistry } from "./schema/types"
+import { TypeRegistry } from "./schema/registry"
 import { optionsObject, stringsOption, VALUE_OPTIONS } from "./options"
 import type { ValueOptions, BinaryInput } from "./types"
 

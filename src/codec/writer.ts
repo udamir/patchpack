@@ -77,7 +77,10 @@ export class Writer {
       // twice the size may be more than the engine allocates while the size itself is not
       next = allocBytes(need)
     }
-    next.set(this.buf.subarray(this.start, this.pos))
+    if (used > 0) {
+      if (this.buf.length === 0) { fail("UNSUPPORTED", "Cannot encode: the output buffer was transferred during encoding") }
+      next.set(this.buf.subarray(this.start, this.pos))
+    }
     this.buf = next
     this.pos = used
     this.start = 0
@@ -85,6 +88,8 @@ export class Writer {
 
   /** returns the bytes written since the last finish as a view, and starts a new message */
   public finish (): Uint8Array<ArrayBuffer> {
+    if (this.pos === this.start) { return new Uint8Array(0) }
+    if (this.buf.length === 0) { fail("UNSUPPORTED", "Cannot encode: the output buffer was transferred during encoding") }
     if (this.buf.length > this.min && this.chunked) {
       // an oversized message: copy it out exactly, so the large buffer is not kept by later messages (LIMIT, not a
       // RangeError, when the copy cannot be allocated: the writer is left as it was)
@@ -102,6 +107,7 @@ export class Writer {
 
   /** drops the bytes of an unfinished message */
   public rewind (): void {
+    if (this.buf.length === 0) { this.start = 0 }
     this.pos = this.start
   }
 
@@ -163,6 +169,11 @@ export class Writer {
 
   /** a number with the smallest tag that keeps it exact */
   public num (v: number): void {
+    // At five varint bytes the tag makes the integer longer than an exact float32.
+    if ((v >= 0x10000000 || v < -0x10000000) && Math.fround(v) === v) {
+      this.float32(v)
+      return
+    }
     if ((v | 0) === v) {
       if (v >= 0) {
         if (v <= FIXINT_MAX) { this.u8(v); return }
@@ -186,16 +197,20 @@ export class Writer {
         this.varint(-v - 1)
       }
     } else if (Math.fround(v) === v) {
-      this.ensure(5)
-      f32[0] = v
-      const b = this.buf
-      const p = this.pos
-      b[p] = FLOAT32
-      b[p + 1] = fb[B0]; b[p + 2] = fb[B1]; b[p + 3] = fb[B2]; b[p + 4] = fb[B3]
-      this.pos = p + 5
+      this.float32(v)
     } else {
       this.f64(FLOAT64, v)
     }
+  }
+
+  private float32 (v: number): void {
+    this.ensure(5)
+    f32[0] = v
+    const b = this.buf
+    const p = this.pos
+    b[p] = FLOAT32
+    b[p + 1] = fb[B0]!; b[p + 2] = fb[B1]!; b[p + 3] = fb[B2]!; b[p + 4] = fb[B3]!
+    this.pos = p + 5
   }
 
   /** tag + float64 */
@@ -205,8 +220,8 @@ export class Writer {
     const b = this.buf
     const p = this.pos
     b[p] = tag
-    b[p + 1] = fb[A0]; b[p + 2] = fb[A1]; b[p + 3] = fb[A2]; b[p + 4] = fb[A3]
-    b[p + 5] = fb[A4]; b[p + 6] = fb[A5]; b[p + 7] = fb[A6]; b[p + 8] = fb[A7]
+    b[p + 1] = fb[A0]!; b[p + 2] = fb[A1]!; b[p + 3] = fb[A2]!; b[p + 4] = fb[A3]!
+    b[p + 5] = fb[A4]!; b[p + 6] = fb[A5]!; b[p + 7] = fb[A6]!; b[p + 8] = fb[A7]!
     this.pos = p + 9
   }
 

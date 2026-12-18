@@ -61,13 +61,13 @@ export class KeyTable {
 
   /** a live entry (a snapshot entry counts from the moment it is read, before its slots are) */
   public live (id: number): boolean {
-    return id < this.nextId && this.refs[id] >= 0
+    return id < this.nextId && this.refs[id]! >= 0
   }
 
   public release (id: number): void {
-    if (--this.refs[id] === 0) {
+    if (--this.refs[id]! === 0) {
       this.refs[id] = -1
-      this.dropped(this.str[id])
+      this.dropped(this.str[id]!)
       this.str[id] = ""
       this.count--
       this.heap.push(id)
@@ -82,7 +82,7 @@ export class KeyTable {
     this.heap.clear()
     for (let id = 0; id < this.nextId; id++) {
       if (this.refs[id] === 0) { return false }
-      if (this.refs[id] < 0) { this.heap.push(id) }
+      if (this.refs[id]! < 0) { this.heap.push(id) }
     }
     return true
   }

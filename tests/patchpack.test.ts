@@ -1,7 +1,7 @@
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from "vite-plus/test"
 import { applyPatch } from "fast-json-patch"
 
-import { PatchPack, PatchEncoder, PatchDecoder, encodeValue, decodeValue, type JsonPatch, type EncoderOptions } from "../index"
+import { PatchPack, PatchEncoder, PatchDecoder, encodeValue, decodeValue, type JsonPatch, type EncoderOptions } from "../src/index"
 import { expectSameStats, clone, errorOf } from "./helpers"
 
 const TYPES = {
@@ -72,8 +72,8 @@ class Session {
   }
 }
 
-// the README example itself is pinned byte for byte in spec.test.ts
-describe("the README example through the deprecated PatchPack wrapper", () => {
+// the typed session example itself is pinned byte for byte in spec.test.ts
+describe("the typed session example through the deprecated PatchPack wrapper", () => {
   const state: any = {
     clients: {
       "1": { name: "Foo" },

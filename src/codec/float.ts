@@ -19,5 +19,5 @@ const o8 = byteOrder(LE, 8)
 const o4 = byteOrder(LE, 4)
 
 // one const per position: the copy loops become straight-line code with constant indexes
-export const A0 = o8[0], A1 = o8[1], A2 = o8[2], A3 = o8[3], A4 = o8[4], A5 = o8[5], A6 = o8[6], A7 = o8[7]
-export const B0 = o4[0], B1 = o4[1], B2 = o4[2], B3 = o4[3]
+export const A0 = o8[0]!, A1 = o8[1]!, A2 = o8[2]!, A3 = o8[3]!, A4 = o8[4]!, A5 = o8[5]!, A6 = o8[6]!, A7 = o8[7]!
+export const B0 = o4[0]!, B1 = o4[1]!, B2 = o4[2]!, B3 = o4[3]!

@@ -1,8 +1,8 @@
-import { describe, test, expect, vi } from "vitest"
+import { describe, test, expect, vi } from "vite-plus/test"
 import fc from "fast-check"
 import { runInNewContext } from "node:vm"
 
-import { PatchEncoder, PatchDecoder, PatchPack, encodeValue, decodeValue } from "../index"
+import { PatchEncoder, PatchDecoder, PatchPack, encodeValue, decodeValue } from "../src/index"
 import { textDecoder } from "../src/codec/utf8"
 import { bytes, hex, errorOf, fcParams, internals } from "./helpers"
 

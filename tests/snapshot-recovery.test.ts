@@ -1,6 +1,6 @@
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from "vite-plus/test"
 
-import { PatchEncoder, PatchDecoder, encodeValue, type JsonPatch } from "../index"
+import { PatchEncoder, PatchDecoder, encodeValue, type JsonPatch } from "../src/index"
 import { freeIdAllowance } from "../src/codec/tags"
 import { fingerprint } from "../src/schema/declarations"
 import { bytes, hex, varint, errorOf, compareSchema, expectQuick, internals } from "./helpers"

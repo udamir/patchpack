@@ -8,7 +8,7 @@ const root = fileURLToPath(new URL("..", import.meta.url))
 const { version } = JSON.parse(readFileSync(root + "package.json", "utf8"))
 
 export const options = (minify) => ({
-  entryPoints: [root + "index.ts"],
+  entryPoints: [root + "src/index.ts"],
   bundle: true,
   format: "iife",
   globalName: "patchpack",
