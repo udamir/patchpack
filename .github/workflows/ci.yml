@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      # the pnpm version comes from packageManager in package.json
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      # the 100% coverage gate on one Node version; the others run the same tests without it
+      - if: matrix.node == 26
+        run: pnpm test:coverage
+      - if: matrix.node != 26
+        run: pnpm test
+      - run: pnpm build
+      # the steps above are what prepack runs: pack without running it again
+      - run: pnpm --config.ignore-scripts=true pack --pack-destination "$RUNNER_TEMP"
+      # the packed package as consumers resolve it: types in every module mode (attw), package.json and files (publint)
+      - run: pnpm exec attw "$RUNNER_TEMP"/patchpack-*.tgz
+      - run: pnpm exec publint --pack false --strict
+      # the packed package's types as a consumer type-checks them, with the oldest supported TypeScript and the project compiler
+      - name: consumer type check (TypeScript 5.7 and 7)
+        run: |
+          for ts in 5.7 7.0.2; do
+            dir="$RUNNER_TEMP/consumer-ts-$ts"
+            mkdir -p "$dir"
+            cp tests/consumer/consumer.ts tests/consumer/tsconfig.json "$dir"
+            echo '{ "private": true }' > "$dir/package.json"
+            (cd "$dir" && pnpm add "$RUNNER_TEMP"/patchpack-*.tgz "typescript@$ts" && pnpm exec tsc --version && pnpm exec tsc -p .)
+          done
+      # the benchmark harness (bench/, a package of its own) type-checks without a build; its native addons are not
+      # needed for that, so their install scripts are skipped
+      - if: matrix.node == 26
+        name: bench type check
+        run: |
+          pnpm --dir bench install --frozen-lockfile --ignore-scripts
+          pnpm --dir bench typecheck

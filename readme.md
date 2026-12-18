@@ -1,245 +1,59 @@
-# PatchPack  
-<img alt="npm" src="https://img.shields.io/npm/v/patchpack"> <img alt="npm" src="https://img.shields.io/npm/dm/patchpack?label=npm"> <img alt="CircleCI" src="https://img.shields.io/circleci/build/github/udamir/patchpack"> <img alt="npm type definitions" src="https://img.shields.io/npm/types/patchpack"> <img alt="GitHub" src="https://img.shields.io/npm/l/patchpack">
+# PatchPack
+<img alt="npm" src="https://img.shields.io/npm/v/patchpack"> <img alt="npm type definitions" src="https://img.shields.io/npm/types/patchpack"> <img alt="GitHub" src="https://img.shields.io/npm/l/patchpack">
 
+A binary serializer for a state object and the JSON Patches (RFC 6902) that change it. The server encodes the state once per client and then each patch as a few bytes; the client decodes them back into the state and the same JSON patches. It fits observable state and WebSockets well.
 
-A binary JsonPatch serializer based on schema. Efficiently encode state object and JsonPatch in to compact byte buffers and then decode them back in to objects on the receiver. Integrates very well with observable state and WebSockets.
+- The server and the client keep a mirrored schema of the state, so a patch names its target by a small node id instead of a path, and objects of declared types are written without keys.
+- Map keys repeated within a session are sent once.
+- No runtime dependencies; works in Node.js 22+ and browsers (ESM and CommonJS). The code needs ES2020; the types need TypeScript 5.7 or newer.
 
-Originally it was part of [mosx](https://github.com/udamir/mosx) State Management engine, but then it moved to separate package.
+Originally it was part of [mosx](https://github.com/udamir/mosx) framework, but then it moved to separate package.
 
-## Motivation
+## Install
 
-I was working on an [magx](https://github.com/udamir/magx) game server framework that used WebSockets to syncronize state between server and clients. Syncronization principle is simple: first server sends full state to clients then on every change sends patches in JsonPatch format. I have found the problem that sending a lot of patches without serialization is a waste of bandwidth.
-
-As state's schema is known on server side it can be sent to the clients, then state and each patch can be encoded based on that schema on server side and decoded back on client side. State schema is not static that means it must be also syncronized with clients. This sophisticated approach can significantly reduce patch size and bandwidth usage.
-
-## Concept
-
-![](https://github.com/udamir/patchpack/blob/master/.docs/patchpack.png?raw=true)
-
-## Installation
-
-```
-npm install --save patchpack
+```sh
+npm install patchpack
 ```
 
-## Browser
-A browser version of patchpack is also available:
-```
-<script src="https://cdn.jsdelivr.net/npm/patchpack@0.4.2/browser/patchpack.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/patchpack@0.4.2/browser/patchpack.js"></script>
-```
+## Quick start
 
-## Example
+Send the snapshot first, then deliver patch messages in order.
 
-### Server side
 ```ts
-import { PatchPack } from "patchpack"
+import { PatchDecoder, PatchEncoder } from "patchpack"
 
-class Client {
-  constructor(public name: string, public info = "") {}
-}
+const encoder = new PatchEncoder()
+const decoder = new PatchDecoder()
+const snapshot = encoder.reset({ player: { health: 100 } })
+const replica = decoder.bindState<{ player: { health: number } }>(snapshot)
 
-// initial state
-const state: any = {
-  clients: {
-    "1": new Client("Foo"),
-    "2": new Client("Baz", "FooBaz"),
-  },
-  objects: [
-    { id: 1, name: "Foo" },
-    { id: 2, name: "Foo", foo: "Baz" },
-  ],
-  foo: { baz: false }
-}
-
-// create patchpack instance and define schema types
-const ppServer = new PatchPack({
-  State: ["clients", "objects", "foo"],
-  Client, // it is recommended to use class in schema (better performance)
-  Object: ["id", "name", "foo"],
-  Foo: ["baz"]
-})
-
-// encoded state can include types definition
-const encodedStateWithTypes = ppServer.encodeState(state)
-
-const encodedState = ppServer.encodeState(state, false)
-
-// add item
-
-const client = new Client("FooBaz", "test" )
-state.clients["3"] = client
-
-const patch1 = { op: "add", path: "/clients/3", value: client }
-const encodedPatch1 = ppServer.encodePatch(patch1)
-
-// update value
-
-state.foo.baz = true
-
-const patch2 = { op: "replace", path: "/foo/baz", value: true }
-const encodedPatch2 = ppServer.encodePatch(patch2)
-
-```
-### Benchmark
-
-Benchmark for encoded object size (byte):
-|        | PatchPack | [MessagePack](https://msgpack.org/) | JSON.stringify |
-| ------ | --------- | ----------------------------------- | -------------- |
-| state  | 60        | 107  (+78%)                         | 165   (+175%)  |
-| patch1 | 22        | 53  (+140%)                         | 72    (+227%)  |
-| patch2 | 5         | 33  (+560%)                         | 47    (+840%)  |
-
-Send `encodedStateWithTypes`, `encodedPatch1` and `encodedPatch2` to Client and decode them:
-
-### Client side
-```ts
-const ppClient = new PatchPack()
-
-const decodedState = ppClient.decodeState(encodedStateWithTypes)
-console.log(decodedState)
-
-// {
-//   clients: {
-//     '1': { name: 'Foo', info: '' },
-//     '2': { name: 'Baz', info: 'FooBaz' }
-//   },
-//   objects: [
-//      { id: 1, name: 'Foo' },
-//      { id: 2, name: 'Foo', foo: 'Baz' } ],
-//   foo: { baz: false }
-// }
-
-const decodedPatch1 = ppClient.decodePatch(encodedPatch1)
-console.log(decodedPatch1)
-
-// {
-//   op: 'add',
-//   path: '/clients/3',
-//   value: { name: 'FooBaz', info: 'test' }
-// }
-
-const decodedPatch2 = ppClient.decodePatch(encodedPatch2)
-console.log(decodedPatch2)
-
-// { op: 'replace', path: '/foo/baz', value: true }
+const packet = encoder.encode({ op: "replace", path: "/player/health", value: 85 })
+decoder.applyBound(packet)
+console.log(replica.player.health) // 85
 ```
 
-# Documentation
+## Benchmark snapshot
 
-## Patchpack
+One game-stream run with 4,096 starting objects and 120 updates at 20 per second. Total traffic includes the initial snapshot. The p95 delay is modeled at 256 kb/s with 40 ms of one-way latency.
 
-### constructor 
-Return instance of PatchPack with defined schema types
-```ts
-constructor (types?: { [type: string]: string[] | Type<any> })
-```
+| Codec | Avg. per update | Total traffic | p95 change-to-apply |
+| --- | ---: | ---: | ---: |
+| PatchPack | 541 B | 120.3 KiB | 57.8 ms |
+| Colyseus Schema | 569 B | 158.6 KiB | 58.8 ms |
+| JSON (UTF-8) | 6.5 KiB | 953.0 KiB | 18.0 s |
+| MessagePack | 5.1 KiB | 716.7 KiB | 13.1 s |
+| CBOR | 5.2 KiB | 727.7 KiB | 13.3 s |
 
-Types can be defined in 2 ways:
-- array of properties
-- Class name
+PatchPack used 24% less total traffic than Colyseus Schema, with similar update delay. [Game-stream results and methodology](docs/game-stream.md#example-run) · [Full benchmark suite](bench/RESULTS.md)
 
-Example:
-```ts
-class User {
-  constructor (public name: string) {}
-}
+## Documentation
 
-class Item {
-  constructor (public id: number) {}
-}
+- [Guide and browser setup](docs/guide.md)
+- [API reference](docs/api.md)
+- [Wire format](docs/spec.md)
+- [YAML playground](docs/playground.md) and [game stream demo](docs/game-stream.md)
 
-const state = {
-  users: [ new User("John"), new User("Santa") ]
-  item: new Item(123) 
-}
-
-const pp = new PatchPack({
-  State: ["users", "item"],
-  User,
-  Item,
-})
-```
-### encodeState
-Encode state and return in binary format
-```ts
-encodeState(state: any, includeTypes = true, updateSchema = true): Buffer
-```
-
-If parameter `includeTypes = false` used, decoder instance of PatchPack must be created with the same types.
-
-First time state encoding must be with `updateSchema = true`. If you need to encode state with the same schema second time `updateSchema` can be set as `false`.
-
-### decodeState
-Decode state from binary format to object
-```ts
-decodeState(buffer: Buffer): any
-```
-
-!Important. State can be decoded only once.
-
-Example:
-```ts
-const pp = new PatchPack()
-const state = pp.decodeState(encodedStatewWithTypes)
-```
-
-### encodePatch
-Encode JsonPatch and return in binary format
-```ts
-encodePatch(patch: IReversibleJsonPatch, updateSchema = true): Buffer
-```
-
-First time patch encoding must be with `updateSchema = true`. If you need to encode the same patch second time `updateSchema` must be set as `false`.
-
-The following JsonPatch operation are supported:
-- add
-- replace
-- remove
-
-ReversibleJsonPatch with `oldValue` is supported
-
-Example:
-```ts
-// JsonPatch
-const p1 = pp.encodePatch({
-  op: "replace",
-  path: "/a/b/c",
-  value: "100",
-})
-
-// ReversibleJsonPatch
-const p1 = pp.encodePatch({
-  op: "replace",
-  path: "/a/b/c",
-  value: "100",
-  oldValue: "99",
-})
-```
-
-### decodePatch
-Decode patch from binary format to JsonPatch (or ReversibleJsonPatch).
-```ts
-decodePatch (buffer: Buffer): IReversibleJsonPatch
-```
-
-!Important. Patch can be decoded only once.
-
-### PatchPack.encode
-Encode object to binary with last MessagePack specification.
-```ts
-static encode(value: any): Buffer
-```
-
-### PatchPack.decode
-Decode binary to object with last MessagePack specification.
-```ts
-static decode(buffer: Buffer): any
-```
-
-## Specification 
-
-will be soon...
+Run `pnpm docs:dev` from the repository to open the docs portal and try the demos.
 
 ## License
 
