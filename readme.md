@@ -1,13 +1,20 @@
 # PatchPack
-<img alt="npm" src="https://img.shields.io/npm/v/patchpack"> <img alt="npm type definitions" src="https://img.shields.io/npm/types/patchpack"> <img alt="GitHub" src="https://img.shields.io/npm/l/patchpack">
 
-A binary serializer for a state object and the JSON Patches (RFC 6902) that change it. The server encodes the state once per client and then each patch as a few bytes; the client decodes them back into the state and the same JSON patches. It fits observable state and WebSockets well.
+[Documentation](docs/guide.md)
 
-- The server and the client keep a mirrored schema of the state, so a patch names its target by a small node id instead of a path, and objects of declared types are written without keys.
-- Map keys repeated within a session are sent once.
-- No runtime dependencies; works in Node.js 22+ and browsers (ESM and CommonJS). The code needs ES2020; the types need TypeScript 5.7 or newer.
+<img alt="npm" src="https://img.shields.io/npm/v/patchpack"> <a href="https://www.npmjs.com/package/patchpack"><img alt="Monthly npm downloads" src="https://img.shields.io/npm/dm/patchpack"></a> <img alt="npm type definitions" src="https://img.shields.io/npm/types/patchpack"> <img alt="GitHub" src="https://img.shields.io/npm/l/patchpack">
+
+PatchPack is a binary codec for real-time state synchronization. Send an initial snapshot, then stream compact JSON Patch updates over WebSockets or any ordered transport. Clients can apply incoming updates directly to a state replica or decode them into JSON Patch operations.
 
 Originally it was part of [mosx](https://github.com/udamir/mosx) framework, but then it moved to separate package.
+
+## Features
+
+- **Compact patch streams.** PatchPack uses compact node and slot IDs and reuses map keys within a session. Batch multiple operations into one ordered message.
+- **Flexible state shapes.** Use ordinary objects and arrays. Optional type declarations omit field names from encoded objects and enable prepared handles for frequently updated scalar fields.
+- **Snapshots for late joins.** Give a new client the current state and continue streaming updates from the same session.
+- **Two ways to replay updates.** Apply messages in place to a bound replica or decode them into JSON Patch operations.
+- **No runtime dependencies.** Supports Node.js 22+ and ES2020 browsers, with ESM, CommonJS, and a standalone browser script. TypeScript declarations support 5.7+.
 
 ## Install
 

@@ -17,10 +17,10 @@ hero:
       link: /spec
 
 features:
-  - title: Stateful patch encoding
-    details: Encode subsequent updates against the shared document instead of sending full paths on every change.
+  - title: Compact patch streams
+    details: Use compact node and slot IDs, reuse map keys within a session, and batch multiple updates in one ordered message.
+  - title: Flexible state shapes
+    details: Use plain objects and arrays, or declare stable types to omit field names and prepare handles for frequent scalar updates.
   - title: Direct client replay
-    details: Decode each frame into JSON Patch operations or apply it directly to a bound replica.
-  - title: Standalone values
-    details: Encode single values for messages that travel independently of a patch session.
+    details: Apply patches in place or read them as JSON Patch operations. Send a current snapshot when a client joins midstream.
 ---
