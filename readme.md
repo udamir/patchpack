@@ -1,8 +1,8 @@
 # PatchPack
 
-[Documentation](docs/guide.md)
-
 <img alt="npm" src="https://img.shields.io/npm/v/patchpack"> <a href="https://www.npmjs.com/package/patchpack"><img alt="Monthly npm downloads" src="https://img.shields.io/npm/dm/patchpack"></a> <img alt="npm type definitions" src="https://img.shields.io/npm/types/patchpack"> <img alt="GitHub" src="https://img.shields.io/npm/l/patchpack">
+
+[Documentation](https://udamir.github.io/patchpack/)
 
 PatchPack is a binary codec for real-time state synchronization. Send an initial snapshot, then stream compact JSON Patch updates over WebSockets or any ordered transport. Clients can apply incoming updates directly to a state replica or decode them into JSON Patch operations.
 
