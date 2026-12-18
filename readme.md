@@ -2,7 +2,7 @@
 
 <img alt="npm" src="https://img.shields.io/npm/v/patchpack"> <a href="https://www.npmjs.com/package/patchpack"><img alt="Monthly npm downloads" src="https://img.shields.io/npm/dm/patchpack"></a> <img alt="npm type definitions" src="https://img.shields.io/npm/types/patchpack"> <img alt="GitHub" src="https://img.shields.io/npm/l/patchpack">
 
-[Documentation](https://udamir.github.io/patchpack/)
+[Documentation](https://udamir.github.io/patchpack/) · [Demo](https://udamir.github.io/patchpack/game-stream)
 
 PatchPack is a binary codec for real-time state synchronization. Send an initial snapshot, then stream compact JSON Patch updates over WebSockets or any ordered transport. Clients can apply incoming updates directly to a state replica or decode them into JSON Patch operations.
 
@@ -51,16 +51,7 @@ One game-stream run with 4,096 starting objects and 120 updates at 20 per second
 | MessagePack | 5.1 KiB | 716.7 KiB | 13.1 s |
 | CBOR | 5.2 KiB | 727.7 KiB | 13.3 s |
 
-PatchPack used 24% less total traffic than Colyseus Schema, with similar update delay. [Game-stream results and methodology](docs/game-stream.md#example-run) · [Full benchmark suite](bench/RESULTS.md)
-
-## Documentation
-
-- [Guide and browser setup](docs/guide.md)
-- [API reference](docs/api.md)
-- [Wire format](docs/spec.md)
-- [YAML playground](docs/playground.md) and [game stream demo](docs/game-stream.md)
-
-Run `pnpm docs:dev` from the repository to open the docs portal and try the demos.
+PatchPack used 24% less total traffic than Colyseus Schema, with similar update delay. [Full benchmark suite](bench/RESULTS.md)
 
 ## License
 
