@@ -1,0 +1,49 @@
+name: C# conformance
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/dotnet.yml
+      - clients/dotnet/**
+      - conformance/**
+      - src/**
+      - scripts/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig*.json
+  pull_request:
+    paths:
+      - .github/workflows/dotnet.yml
+      - clients/dotnet/**
+      - conformance/**
+      - src/**
+      - scripts/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig*.json
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: pnpm
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: node conformance/generate.mjs --check
+      - run: pnpm exec tsc -p clients/dotnet/Server/tsconfig.json
+      - run: dotnet run --project clients/dotnet/Tests -c Release
+      - run: node clients/dotnet/Server/smoke.mjs

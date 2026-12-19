@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <PackageId>PatchPack</PackageId>
+    <Version>0.1.0-alpha.1</Version>
+    <Description>PatchPack binary snapshots and JSON Patch streams for .NET and Unity.</Description>
+    <Authors>Damir Yusipov</Authors>
+    <PackageProjectUrl>https://udamir.github.io/patchpack/</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/udamir/patchpack</RepositoryUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="Package/README.md" Pack="true" PackagePath="/" />
+    <Compile Include="Package/Runtime/*.cs" />
+  </ItemGroup>
+</Project>

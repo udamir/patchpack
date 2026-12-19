@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "com.patchpack.codec": "file:../../Package",
+    "com.unity.modules.imgui": "1.0.0",
+    "com.unity.modules.physics": "1.0.0"
+  }
+}

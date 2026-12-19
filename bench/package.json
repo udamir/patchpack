@@ -5,6 +5,8 @@
   "scripts": {
     "setup:wip": "bash scripts/setup-wip.sh",
     "bench": "node --import tsx src/run.ts",
+    "bench:incremental": "node ../scripts/build.mjs && node scripts/incremental.mjs",
+    "bench:codec": "node ../scripts/build.mjs && node scripts/codec.mjs",
     "bench:ab": "node --import tsx src/run.ts --ab",
     "bench:sizes": "{ [ \"${PATCHPACK:-current}\" != current ] && [ \"${PATCHPACK:-current}\" != browser ] || node ../scripts/build.mjs; } && NODE_PATH=./node_modules node --import tsx src/sizes.ts",
     "profile": "bash scripts/profile.sh",

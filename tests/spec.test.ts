@@ -514,7 +514,7 @@ describe("the documents name the limits of the code", () => {
   test("the changelog links to a benchmark report with internally consistent figures", () => {
     const changelog = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8")
     const results = readFileSync(new URL("../bench/RESULTS.md", import.meta.url), "utf8")
-    expect(changelog).toContain("[Benchmarks](bench/RESULTS.md)")
+    expect(changelog).toContain("[Benchmarks](https://github.com/udamir/patchpack/blob/master/bench/RESULTS.md)")
 
     // The first table contains colyseus, the previous release, and the current build.
     const cells = (id: string): string[] => {

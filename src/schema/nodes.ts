@@ -1,5 +1,6 @@
 import { IdHeap } from "./heap"
 import { escapeKey } from "./pointer"
+import type { PatchLocation } from "../types"
 import type { KeyTable } from "./keys"
 import type { TypeInfo } from "./descriptor"
 import { SCAN_SLOTS } from "../limits"
@@ -55,6 +56,10 @@ const NO_SLOTS = new MapInfo()
  * carries the ids explicitly. Leaf objects (Date, binary) are not nodes.
  */
 export class NodeTable {
+  /** Invalidate compiled scalar addresses after a reset, subtree edit, absence or array shift. */
+  public revision = 0
+  // Only experimental incremental layouts subscribe. Reset drops the whole session.
+  public observers?: Set<(id: number, slot: number) => void>
   public kind: Uint8Array
   public type: Uint16Array
   public parent: Int32Array
@@ -67,8 +72,8 @@ export class NodeTable {
   /** child id per position, -1 = primitive, ABSENT = absent prop or map value; created when first needed */
   public kids: Array<number[] | null>
   public maps: Array<MapInfo | null>
-  /** Server-side lifetime tokens for prepared fields, allocated only when requested. */
-  public identities: Array<object | undefined> | null = null
+  /** Live container locations also serve as lifetime tokens for prepared handles. */
+  public identities: Array<PatchLocation | undefined> | null = null
   /**
    * Client path cache: a node's JSON pointer, computed at `pathAt` (a `clock` value). A path changes only when an
    * array on it shifts positions (a middle insert or remove; map and typed segments are fixed), so a cached path is
@@ -131,6 +136,8 @@ export class NodeTable {
 
   /** forgets every node; every id ever used is below nextId (a snapshot sets nextId before it creates nodes) */
   public clear (): void {
+    this.revision++
+    this.observers?.clear()
     this.identities?.fill(undefined)
     this.kind.fill(0, 0, this.nextId)
     this.kids.fill(null, 0, this.nextId)
@@ -214,6 +221,8 @@ export class NodeTable {
   }
 
   public setKid (id: number, pos: number, child: number): void {
+    this.revision++
+    if (this.observers) { for (const notify of this.observers) { notify(id, pos) } }
     let k = this.kids[id] as number[] | null
     if (k === null) {
       const n = this.kind[id]! === MAP_NODE ? this.mapOf(id).keys.length : this.size[id]!
@@ -233,6 +242,7 @@ export class NodeTable {
 
   /** frees a subtree: its ids return to the heap and its map slots release their key-table entries */
   public free (id: number): void {
+    this.revision++
     let stack = this.stack
     stack[0] = id
     let sp = 1
@@ -257,6 +267,7 @@ export class NodeTable {
         }
         this.maps[n] = null
       }
+      if (this.observers) { for (const notify of this.observers) { notify(n, -1) } }
       if (this.identities) { this.identities[n] = undefined }
       if (this.refs) { this.refs[n] = undefined }
       this.kind[n] = FREE
@@ -298,6 +309,7 @@ export class NodeTable {
    * MAX_CLOCK, the path cache is dropped and the clock starts again (every path is then computed afresh).
    */
   private tick (): number {
+    this.revision++
     if (this.clock === MAX_CLOCK) {
       this.paths.fill(null, 0, this.nextId)
       this.shiftedAt.fill(0, 0, this.nextId)
@@ -455,13 +467,8 @@ export class NodeTable {
     m.keyIds.push(keyId)
     const k = this.kids[id] as number[] | null
     if (k !== null) { k.push(-1) }
-    if (this.server) {
-      if (m.slotOf !== null) {
-        m.slotOf.set(key, slot)
-      } else if (slot >= SCAN_SLOTS) {
-        this.buildSlotOf(m)
-      }
-    }
+    if (m.slotOf !== null) { m.slotOf.set(key, slot) }
+    else if (this.server && slot >= SCAN_SLOTS) { this.buildSlotOf(m) }
     return slot
   }
 
@@ -475,9 +482,10 @@ export class NodeTable {
     if (k !== null) { k.push(-1) }
   }
 
-  /** server: slot of a key, -1 if absent */
+  /** slot of a key, -1 if absent */
   public slotOf (id: number, key: string): number {
     const m = this.mapOf(id)
+    if (m.slotOf === null && m.keys.length > SCAN_SLOTS) { this.buildSlotOf(m) }
     if (m.slotOf !== null) {
       const s = m.slotOf.get(key)
       return s === undefined ? -1 : s

@@ -2,6 +2,12 @@
 
 Self-contained benchmark for patchpack against similar serializers. Uses its own dependencies (pnpm) and runs its TypeScript harness with tsx. The current patchpack is measured as it ships: every run first builds the package (`../scripts/build.mjs`) and imports `../dist/index.mjs`, like the competitors, which run from their built packages.
 
+See the [JavaScript codec comparison](codec.md) for encode and decode timings with patch application excluded.
+
+The [incremental registration PoC](incremental.md) compares structural changes with fixed and mutable layouts. Run `npm --prefix bench run bench:incremental` from the repository root.
+
+The [initial schema registration analysis](registration/README.md) compares declaration reuse, lazy and eager slots, and numeric dispatch on all four Mosx game traces.
+
 ## Setup
 
 ```sh

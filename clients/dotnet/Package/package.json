@@ -1,0 +1,8 @@
+{
+  "name": "com.patchpack.codec",
+  "version": "0.1.0-alpha.1",
+  "displayName": "PatchPack",
+  "description": "PatchPack binary snapshots and JSON Patch streams.",
+  "unity": "6000.0",
+  "license": "MIT"
+}

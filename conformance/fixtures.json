@@ -1,0 +1,1381 @@
+{
+  "fixtureVersion": 1,
+  "values": [
+    {
+      "name": "small-scalars",
+      "value": [
+        null,
+        {
+          "$wire": "undefined"
+        },
+        false,
+        true,
+        0,
+        127,
+        128,
+        -1,
+        -32,
+        -33,
+        1.5,
+        0.1,
+        268435456,
+        9007199254740991,
+        -9007199254740991
+      ],
+      "hex": "bfc0c1c2c3007fc58001ffe0c620c70000c03fc89a9999999999b93fc70000804dc5ffffffffffffff0fc6feffffffffffff0f",
+      "expected": [
+        null,
+        {
+          "$wire": "undefined"
+        },
+        false,
+        true,
+        0,
+        127,
+        128,
+        -1,
+        -32,
+        -33,
+        1.5,
+        0.1,
+        268435456,
+        9007199254740991,
+        -9007199254740991
+      ]
+    },
+    {
+      "name": "unicode-and-binary",
+      "value": {
+        "": "",
+        "a/~": "🚀é",
+        "long": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+        "binary": {
+          "$wire": "bytes",
+          "hex": "00017fff"
+        },
+        "invalidDate": {
+          "$wire": "date",
+          "ms": null
+        },
+        "date": {
+          "$wire": "date",
+          "ms": 1735689600123
+        }
+      },
+      "hex": "d6028008612f7e83f09f9a80c3a90a6c6f6e67c466e7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958ce7958c0e62696e617279cd0400017fff18696e76616c696444617465cc000000000000f87f0a64617465cc00b0c797f2417942",
+      "expected": {
+        "": "",
+        "a/~": "🚀é",
+        "long": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+        "binary": {
+          "$wire": "bytes",
+          "hex": "00017fff"
+        },
+        "invalidDate": {
+          "$wire": "date",
+          "ms": null
+        },
+        "date": {
+          "$wire": "date",
+          "ms": 1735689600123
+        }
+      }
+    },
+    {
+      "name": "special-floats",
+      "value": [
+        {
+          "$wire": "number",
+          "value": "NaN"
+        },
+        {
+          "$wire": "number",
+          "value": "Infinity"
+        },
+        {
+          "$wire": "number",
+          "value": "-Infinity"
+        }
+      ],
+      "hex": "b3c8000000000000f87fc70000807fc7000080ff",
+      "expected": [
+        {
+          "$wire": "number",
+          "value": "NaN"
+        },
+        {
+          "$wire": "number",
+          "value": "Infinity"
+        },
+        {
+          "$wire": "number",
+          "value": "-Infinity"
+        }
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "name": "golden-hp",
+      "options": {},
+      "initial": {
+        "hp": 7
+      },
+      "expectedInitial": {
+        "hp": 7
+      },
+      "snapshot": "f05003d106076870",
+      "frames": [
+        {
+          "patches": [
+            {
+              "op": "replace",
+              "path": "/hp",
+              "value": 8
+            }
+          ],
+          "decoded": [
+            {
+              "op": "replace",
+              "path": "/hp",
+              "value": 8
+            }
+          ],
+          "hex": "200008",
+          "expected": {
+            "hp": 8
+          }
+        }
+      ]
+    },
+    {
+      "name": "typed-and-declared-strings",
+      "options": {
+        "types": {
+          "World": [
+            "units",
+            "tick"
+          ],
+          "Unit": [
+            "x",
+            "y",
+            "name",
+            "fx"
+          ]
+        },
+        "strings": [
+          "idle",
+          "run"
+        ]
+      },
+      "initial": {
+        "units": {
+          "a": {
+            "x": 5,
+            "y": 1,
+            "name": "idle"
+          },
+          "b": {
+            "x": 8,
+            "y": 2,
+            "name": "🦊"
+          }
+        },
+        "tick": 0
+      },
+      "expectedInitial": {
+        "units": {
+          "a": {
+            "x": 5,
+            "y": 1,
+            "name": "idle"
+          },
+          "b": {
+            "x": 8,
+            "y": 2,
+            "name": "🦊"
+          }
+        },
+        "tick": 0
+      },
+      "snapshot": "f053100285576f726c640285756e697473847469636b84556e69740481788179846e616d65826678028469646c658372756ea0d204a10501ce00c104a1080282c1006162f09fa68a",
+      "frames": [
+        {
+          "patches": [
+            {
+              "op": "replace",
+              "path": "/units/a/x",
+              "value": 7
+            },
+            {
+              "op": "replace",
+              "path": "/units/a/name",
+              "value": "run",
+              "oldValue": "idle"
+            }
+          ],
+          "decoded": [
+            {
+              "op": "replace",
+              "path": "/units/a/x",
+              "value": 7
+            },
+            {
+              "op": "replace",
+              "path": "/units/a/name",
+              "value": "run",
+              "oldValue": "idle"
+            }
+          ],
+          "hex": "20020792ce01ce00",
+          "expected": {
+            "units": {
+              "a": {
+                "x": 7,
+                "y": 1,
+                "name": "run"
+              },
+              "b": {
+                "x": 8,
+                "y": 2,
+                "name": "🦊"
+              }
+            },
+            "tick": 0
+          }
+        },
+        {
+          "patches": [
+            {
+              "op": "remove",
+              "path": "/units/a",
+              "oldValue": {
+                "x": 7
+              }
+            },
+            {
+              "op": "add",
+              "path": "/units/c",
+              "value": {
+                "x": 2,
+                "y": 2,
+                "name": "idle",
+                "fx": {
+                  "$wire": "bytes",
+                  "hex": "00017fff"
+                }
+              }
+            }
+          ],
+          "decoded": [
+            {
+              "op": "remove",
+              "path": "/units/a",
+              "oldValue": {
+                "x": 7
+              }
+            },
+            {
+              "op": "add",
+              "path": "/units/c",
+              "value": {
+                "x": 2,
+                "y": 2,
+                "name": "idle",
+                "fx": {
+                  "$wire": "bytes",
+                  "hex": "00017fff"
+                }
+              }
+            }
+          ],
+          "hex": "a001a107c1c1c1700463a10202ce00cd0400017fff",
+          "expected": {
+            "units": {
+              "b": {
+                "x": 8,
+                "y": 2,
+                "name": "🦊"
+              },
+              "c": {
+                "x": 2,
+                "y": 2,
+                "name": "idle",
+                "fx": {
+                  "$wire": "bytes",
+                  "hex": "00017fff"
+                }
+              }
+            },
+            "tick": 0
+          }
+        },
+        {
+          "patches": [
+            {
+              "op": "replace",
+              "path": "/tick",
+              "value": 9
+            },
+            {
+              "op": "replace",
+              "path": "/units/c/x",
+              "value": 4
+            }
+          ],
+          "decoded": [
+            {
+              "op": "replace",
+              "path": "/tick",
+              "value": 9
+            },
+            {
+              "op": "replace",
+              "path": "/units/c/x",
+              "value": 4
+            }
+          ],
+          "hex": "210009200204",
+          "expected": {
+            "units": {
+              "b": {
+                "x": 8,
+                "y": 2,
+                "name": "🦊"
+              },
+              "c": {
+                "x": 4,
+                "y": 2,
+                "name": "idle",
+                "fx": {
+                  "$wire": "bytes",
+                  "hex": "00017fff"
+                }
+              }
+            },
+            "tick": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "preconfigured-and-late-join",
+      "options": {
+        "types": {
+          "World": [
+            "units",
+            "tick"
+          ],
+          "Unit": [
+            "x",
+            "y",
+            "name",
+            "fx"
+          ]
+        },
+        "strings": [
+          "idle",
+          "run"
+        ],
+        "omitDeclarations": true
+      },
+      "initial": {
+        "units": {
+          "a": {
+            "x": 5,
+            "y": 1,
+            "name": "idle"
+          },
+          "b": {
+            "x": 8,
+            "y": 2,
+            "name": "🦊"
+          }
+        },
+        "tick": 0
+      },
+      "expectedInitial": {
+        "units": {
+          "a": {
+            "x": 5,
+            "y": 1,
+            "name": "idle"
+          },
+          "b": {
+            "x": 8,
+            "y": 2,
+            "name": "🦊"
+          }
+        },
+        "tick": 0
+      },
+      "snapshot": "f0d0011024b31815a0d204a10501ce00c104a1080282c1006162f09fa68a",
+      "frames": [
+        {
+          "patches": [
+            {
+              "op": "replace",
+              "path": "/units/a/x",
+              "value": 7
+            },
+            {
+              "op": "replace",
+              "path": "/units/a/name",
+              "value": "run",
+              "oldValue": "idle"
+            }
+          ],
+          "decoded": [
+            {
+              "op": "replace",
+              "path": "/units/a/x",
+              "value": 7
+            },
+            {
+              "op": "replace",
+              "path": "/units/a/name",
+              "value": "run",
+              "oldValue": "idle"
+            }
+          ],
+          "hex": "20020792ce01ce00",
+          "expected": {
+            "units": {
+              "a": {
+                "x": 7,
+                "y": 1,
+                "name": "run"
+              },
+              "b": {
+                "x": 8,
+                "y": 2,
+                "name": "🦊"
+              }
+            },
+            "tick": 0
+          }
+        },
+        {
+          "patches": [
+            {
+              "op": "remove",
+              "path": "/units/a",
+              "oldValue": {
+                "x": 7
+              }
+            },
+            {
+              "op": "add",
+              "path": "/units/c",
+              "value": {
+                "x": 2,
+                "y": 2,
+                "name": "idle",
+                "fx": {
+                  "$wire": "bytes",
+                  "hex": "00017fff"
+                }
+              }
+            }
+          ],
+          "decoded": [
+            {
+              "op": "remove",
+              "path": "/units/a",
+              "oldValue": {
+                "x": 7
+              }
+            },
+            {
+              "op": "add",
+              "path": "/units/c",
+              "value": {
+                "x": 2,
+                "y": 2,
+                "name": "idle",
+                "fx": {
+                  "$wire": "bytes",
+                  "hex": "00017fff"
+                }
+              }
+            }
+          ],
+          "hex": "a001a107c1c1c1700463a10202ce00cd0400017fff",
+          "expected": {
+            "units": {
+              "b": {
+                "x": 8,
+                "y": 2,
+                "name": "🦊"
+              },
+              "c": {
+                "x": 2,
+                "y": 2,
+                "name": "idle",
+                "fx": {
+                  "$wire": "bytes",
+                  "hex": "00017fff"
+                }
+              }
+            },
+            "tick": 0
+          },
+          "lateSnapshot": "f09c01160824b318150201000281638162a0d30003a1080282c101a10202ce00cd0400017fff000403000202010301f09fa68a"
+        },
+        {
+          "patches": [
+            {
+              "op": "replace",
+              "path": "/tick",
+              "value": 9
+            },
+            {
+              "op": "replace",
+              "path": "/units/c/x",
+              "value": 4
+            }
+          ],
+          "decoded": [
+            {
+              "op": "replace",
+              "path": "/tick",
+              "value": 9
+            },
+            {
+              "op": "replace",
+              "path": "/units/c/x",
+              "value": 4
+            }
+          ],
+          "hex": "210009200204",
+          "expected": {
+            "units": {
+              "b": {
+                "x": 8,
+                "y": 2,
+                "name": "🦊"
+              },
+              "c": {
+                "x": 4,
+                "y": 2,
+                "name": "idle",
+                "fx": {
+                  "$wire": "bytes",
+                  "hex": "00017fff"
+                }
+              }
+            },
+            "tick": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "map-compaction-and-id-reuse",
+      "options": {
+        "maxKeys": 40
+      },
+      "initial": {
+        "map": {
+          "k0": {
+            "shared": 0
+          },
+          "k1": {
+            "shared": 1
+          },
+          "k2": {
+            "shared": 2
+          },
+          "k3": {
+            "shared": 3
+          },
+          "k4": {
+            "shared": 4
+          },
+          "k5": {
+            "shared": 5
+          },
+          "k6": {
+            "shared": 6
+          },
+          "k7": {
+            "shared": 7
+          },
+          "k8": {
+            "shared": 8
+          },
+          "k9": {
+            "shared": 9
+          },
+          "k10": {
+            "shared": 10
+          },
+          "k11": {
+            "shared": 11
+          },
+          "k12": {
+            "shared": 12
+          },
+          "k13": {
+            "shared": 13
+          },
+          "k14": {
+            "shared": 14
+          },
+          "k15": {
+            "shared": 15
+          },
+          "k16": {
+            "shared": 16
+          },
+          "k17": {
+            "shared": 17
+          },
+          "k18": {
+            "shared": 18
+          },
+          "k19": {
+            "shared": 19
+          },
+          "k20": {
+            "shared": 20
+          },
+          "k21": {
+            "shared": 21
+          },
+          "k22": {
+            "shared": 22
+          },
+          "k23": {
+            "shared": 23
+          },
+          "k24": {
+            "shared": 24
+          },
+          "k25": {
+            "shared": 25
+          },
+          "k26": {
+            "shared": 26
+          },
+          "k27": {
+            "shared": 27
+          },
+          "k28": {
+            "shared": 28
+          },
+          "k29": {
+            "shared": 29
+          },
+          "k30": {
+            "shared": 30
+          },
+          "k31": {
+            "shared": 31
+          },
+          "k32": {
+            "shared": 32
+          }
+        },
+        "a/~": [
+          1,
+          {
+            "shared": 2
+          },
+          {
+            "$wire": "undefined"
+          }
+        ]
+      },
+      "expectedInitial": {
+        "map": {
+          "k0": {
+            "shared": 0
+          },
+          "k1": {
+            "shared": 1
+          },
+          "k2": {
+            "shared": 2
+          },
+          "k3": {
+            "shared": 3
+          },
+          "k4": {
+            "shared": 4
+          },
+          "k5": {
+            "shared": 5
+          },
+          "k6": {
+            "shared": 6
+          },
+          "k7": {
+            "shared": 7
+          },
+          "k8": {
+            "shared": 8
+          },
+          "k9": {
+            "shared": 9
+          },
+          "k10": {
+            "shared": 10
+          },
+          "k11": {
+            "shared": 11
+          },
+          "k12": {
+            "shared": 12
+          },
+          "k13": {
+            "shared": 13
+          },
+          "k14": {
+            "shared": 14
+          },
+          "k15": {
+            "shared": 15
+          },
+          "k16": {
+            "shared": 16
+          },
+          "k17": {
+            "shared": 17
+          },
+          "k18": {
+            "shared": 18
+          },
+          "k19": {
+            "shared": 19
+          },
+          "k20": {
+            "shared": 20
+          },
+          "k21": {
+            "shared": 21
+          },
+          "k22": {
+            "shared": 22
+          },
+          "k23": {
+            "shared": 23
+          },
+          "k24": {
+            "shared": 24
+          },
+          "k25": {
+            "shared": 25
+          },
+          "k26": {
+            "shared": 26
+          },
+          "k27": {
+            "shared": 27
+          },
+          "k28": {
+            "shared": 28
+          },
+          "k29": {
+            "shared": 29
+          },
+          "k30": {
+            "shared": 30
+          },
+          "k31": {
+            "shared": 31
+          },
+          "k32": {
+            "shared": 32
+          }
+        },
+        "a/~": [
+          1,
+          {
+            "shared": 2
+          },
+          {
+            "$wire": "undefined"
+          }
+        ]
+      },
+      "snapshot": "f0708f0128d208cb2106d10e0006d1050106d1050206d1050306d1050406d1050506d1050606d1050706d1050806d1050908d1050a08d1050b08d1050c08d1050d08d1050e08d1050f08d1051008d1051108d1051208d1051308d1051408d1051508d1051608d1051708d1051808d1051908d1051a08d1051b08d1051c08d1051d08d1051e08d1051f08d1052008b301d10502c16d61706b307368617265646b316b326b336b346b356b366b376b386b396b31306b31316b31326b31336b31346b31356b31366b31376b31386b31396b32306b32316b32326b32336b32346b32356b32366b32376b32386b32396b33306b33316b3332612f7e",
+      "frames": [
+        {
+          "patches": [
+            {
+              "op": "remove",
+              "path": "/map/k0"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k1"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k2"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k3"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k4"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k5"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k6"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k7"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k8"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k9"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k10"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k11"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k12"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k13"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k14"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k15"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k16"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k17"
+            }
+          ],
+          "decoded": [
+            {
+              "op": "remove",
+              "path": "/map/k0"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k1"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k2"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k3"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k4"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k5"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k6"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k7"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k8"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k9"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k10"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k11"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k12"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k13"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k14"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k15"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k16"
+            },
+            {
+              "op": "remove",
+              "path": "/map/k17"
+            }
+          ],
+          "hex": "40015152535455565758595a5b5c5d5e5f005f0150",
+          "expected": {
+            "map": {
+              "k18": {
+                "shared": 18
+              },
+              "k19": {
+                "shared": 19
+              },
+              "k20": {
+                "shared": 20
+              },
+              "k21": {
+                "shared": 21
+              },
+              "k22": {
+                "shared": 22
+              },
+              "k23": {
+                "shared": 23
+              },
+              "k24": {
+                "shared": 24
+              },
+              "k25": {
+                "shared": 25
+              },
+              "k26": {
+                "shared": 26
+              },
+              "k27": {
+                "shared": 27
+              },
+              "k28": {
+                "shared": 28
+              },
+              "k29": {
+                "shared": 29
+              },
+              "k30": {
+                "shared": 30
+              },
+              "k31": {
+                "shared": 31
+              },
+              "k32": {
+                "shared": 32
+              }
+            },
+            "a/~": [
+              1,
+              {
+                "shared": 2
+              },
+              {
+                "$wire": "undefined"
+              }
+            ]
+          },
+          "lateSnapshot": "f02c48281203000101011110836d617086736861726564836b3138836b3139836b3230836b3231836b3232836b3233836b3234836b3235836b3236836b3237836b3238836b3239836b3330836b3331836b333283612f7ed201cb100029d105122bd105132dd105142fd1051531d1051633d1051735d1051837d1051939d1051a3bd1051b3dd1051c3fd1051d41d1051e43d1051f45d1052047b301d10502c1250200022411"
+        },
+        {
+          "patches": [
+            {
+              "op": "add",
+              "path": "/a~1~0/1",
+              "value": {
+                "shared": 3
+              }
+            },
+            {
+              "op": "add",
+              "path": "/map/fresh",
+              "value": {
+                "shared": 35
+              }
+            }
+          ],
+          "decoded": [
+            {
+              "op": "add",
+              "path": "/a~1~0/1",
+              "value": {
+                "shared": 3
+              }
+            },
+            {
+              "op": "add",
+              "path": "/map/fresh",
+              "value": {
+                "shared": 35
+              }
+            }
+          ],
+          "hex": "0123d1050360010c6672657368d10523",
+          "expected": {
+            "map": {
+              "k18": {
+                "shared": 18
+              },
+              "k19": {
+                "shared": 19
+              },
+              "k20": {
+                "shared": 20
+              },
+              "k21": {
+                "shared": 21
+              },
+              "k22": {
+                "shared": 22
+              },
+              "k23": {
+                "shared": 23
+              },
+              "k24": {
+                "shared": 24
+              },
+              "k25": {
+                "shared": 25
+              },
+              "k26": {
+                "shared": 26
+              },
+              "k27": {
+                "shared": 27
+              },
+              "k28": {
+                "shared": 28
+              },
+              "k29": {
+                "shared": 29
+              },
+              "k30": {
+                "shared": 30
+              },
+              "k31": {
+                "shared": 31
+              },
+              "k32": {
+                "shared": 32
+              },
+              "fresh": {
+                "shared": 35
+              }
+            },
+            "a/~": [
+              1,
+              {
+                "shared": 3
+              },
+              {
+                "shared": 2
+              },
+              {
+                "$wire": "undefined"
+              }
+            ]
+          }
+        },
+        {
+          "patches": [
+            {
+              "op": "replace",
+              "path": "/map/k21/shared",
+              "value": -7
+            },
+            {
+              "op": "replace",
+              "path": "/a~1~0/2/shared",
+              "value": 123
+            }
+          ],
+          "decoded": [
+            {
+              "op": "replace",
+              "path": "/map/k21/shared",
+              "value": -7
+            },
+            {
+              "op": "replace",
+              "path": "/a~1~0/2/shared",
+              "value": 123
+            }
+          ],
+          "hex": "2017f920247b",
+          "expected": {
+            "map": {
+              "k18": {
+                "shared": 18
+              },
+              "k19": {
+                "shared": 19
+              },
+              "k20": {
+                "shared": 20
+              },
+              "k21": {
+                "shared": -7
+              },
+              "k22": {
+                "shared": 22
+              },
+              "k23": {
+                "shared": 23
+              },
+              "k24": {
+                "shared": 24
+              },
+              "k25": {
+                "shared": 25
+              },
+              "k26": {
+                "shared": 26
+              },
+              "k27": {
+                "shared": 27
+              },
+              "k28": {
+                "shared": 28
+              },
+              "k29": {
+                "shared": 29
+              },
+              "k30": {
+                "shared": 30
+              },
+              "k31": {
+                "shared": 31
+              },
+              "k32": {
+                "shared": 32
+              },
+              "fresh": {
+                "shared": 35
+              }
+            },
+            "a/~": [
+              1,
+              {
+                "shared": 3
+              },
+              {
+                "shared": 123
+              },
+              {
+                "$wire": "undefined"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "absent-map-slots-and-extended-index",
+      "options": {
+        "maxKeys": 0
+      },
+      "initial": {
+        "absent": {
+          "$wire": "undefined"
+        },
+        "items": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17
+        ]
+      },
+      "expectedInitial": {
+        "items": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17
+        ]
+      },
+      "snapshot": "f0301800d20ec10cca12000102030405060708090a0b0c0d0e0f1011616273656e746974656d73",
+      "frames": [
+        {
+          "patches": [
+            {
+              "op": "add",
+              "path": "/absent",
+              "value": null
+            },
+            {
+              "op": "replace",
+              "path": "/items/17",
+              "value": 0.1,
+              "oldValue": 17
+            }
+          ],
+          "decoded": [
+            {
+              "op": "add",
+              "path": "/absent",
+              "value": null
+            },
+            {
+              "op": "replace",
+              "path": "/items/17",
+              "value": 0.1,
+              "oldValue": 17
+            }
+          ],
+          "hex": "0000c08f0102c89a9999999999b93f11",
+          "expected": {
+            "absent": null,
+            "items": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              0.1
+            ]
+          }
+        },
+        {
+          "patches": [
+            {
+              "op": "add",
+              "path": "/items/-",
+              "value": 123
+            },
+            {
+              "op": "remove",
+              "path": "/items/0",
+              "oldValue": 0
+            }
+          ],
+          "decoded": [
+            {
+              "op": "add",
+              "path": "/items/18",
+              "value": 123
+            },
+            {
+              "op": "remove",
+              "path": "/items/0",
+              "oldValue": 0
+            }
+          ],
+          "hex": "0f01037bb000",
+          "expected": {
+            "absent": null,
+            "items": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              0.1,
+              123
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "epoch": {
+    "snapshot": "f0d002032ad106076870",
+    "frame": "2a200008",
+    "stale": "29200008",
+    "expected": {
+      "hp": 8
+    }
+  },
+  "invalidValues": [
+    "",
+    "c58000",
+    "c58080808080808010",
+    "cf",
+    "0102",
+    "8100a0"
+  ]
+}

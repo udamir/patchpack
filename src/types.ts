@@ -97,3 +97,63 @@ export interface CodecStats {
   /** declared types */
   types: number
 }
+
+/** Pairs of typed scalar fields, indexed by the order of the object pointers. */
+export interface BytePairOptions {
+  readonly paths: readonly string[]
+  readonly fields: readonly [string, string]
+  /** Optional typed scalar pointer for an unsigned counter below 2^28. */
+  readonly prefix?: string
+}
+
+/** Each word holds a local path index in bits 0–15, then the two unsigned bytes. */
+export interface BytePairEncoder {
+  /** Worst-case capacity required by encodeInto for count pairs. */
+  maxBytes(count: number): number
+  encode(words: Uint32Array, prefix?: number): Uint8Array<ArrayBuffer>
+  /** Returns bytes written. Discard the destination contents on failure. */
+  encodeInto(words: Uint32Array, destination: Uint8Array, prefix?: number): number
+}
+
+export interface BytePairDecoder {
+  /** Counter of the last successful decode, when configured. */
+  readonly prefixValue: number | undefined
+  /** Returns the number of decoded words. Discard destination contents on failure. */
+  decodeInto(message: BinaryInput, destination: Uint32Array): number
+}
+
+/** @experimental Mutable local indices for typed byte pairs. */
+export type PairRegistryOptions = Omit<BytePairOptions, "paths">
+
+/** @experimental Dispose when the layout is no longer needed. */
+export interface PairRegistry {
+  register(index: number, path: string): void
+  unregister(index: number): void
+  dispose(): void
+}
+
+declare const locationBrand: unique symbol
+
+/** One occurrence of a container in an encoder session. Never reconstruct it from its index. */
+export interface PatchLocation {
+  readonly [locationBrand]: true
+  readonly index: number
+  /** Shared, immutable name-to-slot table for typed objects only. */
+  readonly fields: Readonly<Record<string, number | undefined>> | undefined
+}
+
+/** Synchronous pre-order notification for snapshot nodes and newly encoded subtrees. */
+export type LocationListener = (
+  value: object, location: PatchLocation, parent: PatchLocation | undefined, key: string | number | undefined
+) => void
+
+/** Queued in call order. Values are read at finish time. Reusable after finish or clear. */
+export interface PatchBatch {
+  readonly length: number
+  addAt(location: PatchLocation, key: string | number, value: unknown): void
+  replaceAt(location: PatchLocation, key: string | number, value: unknown, oldValue?: unknown): void
+  removeAt(location: PatchLocation, key: string | number, oldValue?: unknown): void
+  patch(patch: JsonPatch): void
+  clear(): void
+  finish(): Uint8Array<ArrayBuffer>
+}

@@ -1,5 +1,9 @@
+import { createBatch } from "./codec/batch"
+import type { PatchBatch, PatchLocation, LocationListener } from "./types"
+import { PairLayout, IncrementalPairs } from "./codec/pairs"
+import type { PairRegistry, PairRegistryOptions, BytePairOptions, BytePairEncoder } from "./types"
 import {
-  FIXARRAY, FIXMAP, NULL, UNDEF, FALSE, TRUE, ARRAY, MAP, DECLARED,
+  FIXARRAY, FIXMAP, UINT, NULL, UNDEF, FALSE, TRUE, ARRAY, MAP, DECLARED,
   OP_ADD, OP_REPLACE, OP_REMOVE, OP_ADD_KEY, OP_OLD_OFFSET, OP_SHIFT, SAME_PARENT, INDEX_ESCAPE, EPOCH_MASK,
   F_TYPES, F_STRINGS, F_KEYS, F_IDS, F_POOL, F_MAXKEYS, F_ADDKEYS, F_FINGERPRINT, F_EPOCH, KEY_HOLE, DEFAULT_MAX_KEYS,
   MAX_DEPTH, SNAPSHOT, freeIdAllowance, literalToken, refToken,
@@ -7,7 +11,7 @@ import {
 import { DEFAULT_MAX_ARRAY_LENGTH, MAX_RETAINED_WRITER, COMPILE_AFTER } from "./limits"
 import { Writer, acquireWriter, releaseWriter } from "./codec/writer"
 import { utf8Length, textEncoder, wellFormed } from "./codec/utf8"
-import { viewBytes } from "./codec/binary"
+import { viewBytes, checkWords } from "./codec/binary"
 import { NodeTable, TYPED_NODE, MAP_NODE, ARRAY_NODE, ABSENT, tooDeep } from "./schema/nodes"
 import { ServerKeyTable } from "./schema/keys"
 import { TypeRegistry, K_MAP, K_DATE, K_BINARY, K_TOJSON, K_PARTIAL, toJSONMethod, readProp, listedProps, protoOf } from "./schema/registry"
@@ -142,6 +146,7 @@ export class PatchEncoder {
   private fingerprint: number
   /** strings and literal keys go to the snapshot pool (snapshot body) instead of inline (patches, values) */
   private toPool: boolean
+  private onBind: LocationListener | undefined
   private hasState: boolean
   /** a schema change failed half-way: every call but `reset` throws */
   private poisoned: boolean
@@ -214,10 +219,21 @@ export class PatchEncoder {
 
   /** starts a new session: rebuilds the schema from `state` and returns its snapshot (clears poisoning) */
   public reset (state: unknown, options?: SnapshotOptions): Uint8Array<ArrayBuffer> {
+    return this.resetSession(state, undefined, options)
+  }
+
+  /** Start an encoder session and report every live container, including subsequent additions. */
+  public bindState (state: unknown, onBind: LocationListener, options?: SnapshotOptions): Uint8Array<ArrayBuffer> {
+    if (typeof onBind !== "function") { fail("INVALID_OPTION", "Expected a location listener") }
+    return this.resetSession(state, onBind, options)
+  }
+
+  private resetSession (state: unknown, listener: LocationListener | undefined, options?: SnapshotOptions): Uint8Array<ArrayBuffer> {
     this.enter("reset", false)
     try {
       const withTypes = snapshotTypes(options)
       this.poisoned = true
+      this.onBind = listener
       this.nodes.clear()
       this.hasState = true
       this.epoch++
@@ -264,6 +280,55 @@ export class PatchEncoder {
     }
   }
 
+  /** @experimental Incremental registrations follow live objects across array shifts. */
+  public createBytePairs (options: PairRegistryOptions): BytePairEncoder & PairRegistry {
+    this.checkPreparation()
+    this.enter("prepare byte pairs", true)
+    try {
+      const layout = new IncrementalPairs(this.nodes, this.types, options)
+      return layout.attach(this.pairCodec(layout), () => {
+        this.checkPreparation()
+      })
+    } finally { this.active = false }
+  }
+
+  /** Compile a stable set of typed field pairs for direct byte encoding. */
+  public prepareBytePairs (options: BytePairOptions): BytePairEncoder {
+    this.checkPreparation()
+    this.enter("prepare byte pairs", true)
+    let layout: PairLayout
+    try { layout = new PairLayout(this.nodes, this.types, options) }
+    finally { this.active = false }
+    return this.pairCodec(layout)
+  }
+
+  private pairCodec (layout: PairLayout): BytePairEncoder {
+    const epoch = this.sessionCheck ? this.epoch & EPOCH_MASK : -1
+    return {
+      maxBytes: count => layout.capacity(count, epoch),
+      encode: (words, prefix) => {
+        this.enter("encode byte pairs", true)
+        const w = acquireWriter()
+        try {
+          layout.check(this.nodes)
+          checkWords(words)
+          w.ensure(layout.capacity(words.length, epoch))
+          w.pos = layout.write(words, w.buf, w.pos, epoch, prefix)
+          return w.finish()
+        } finally { releaseWriter(); this.active = false }
+      },
+      encodeInto: (words, dst, prefix) => {
+        this.enter("encode byte pairs", true)
+        try {
+          layout.check(this.nodes)
+          checkWords(words, dst)
+          if (dst.length < layout.capacity(words.length, epoch)) { fail("LIMIT", "Byte pair destination is too small") }
+          return layout.write(words, dst, 0, epoch, prefix)
+        } finally { this.active = false }
+      },
+    }
+  }
+
   /**
    * Resolve a typed scalar slot once. The handle follows this object if an array
    * ancestor shifts. Removing the object or resetting the encoder invalidates it.
@@ -280,19 +345,27 @@ export class PatchEncoder {
     return this.registerPreparedField(this.addressOf(r.parent), r.pos)
   }
 
+  private resolveContainer (path: string): number {
+    this.checkPreparation()
+    if (typeof path !== "string") { fail("BAD_PATH", "Expected a JSON Pointer string") }
+    const t = this.nodes
+    if (t.root < 0 || path === "") { return t.root }
+    const r = this.resolved
+    resolvePath(t, this.types, path, false, r)
+    return t.kid(r.parent, r.pos)
+  }
+
+  /** Resolve a live object or array by JSON Pointer for batch edits. The empty string selects the root. */
+  public location (path: string): PatchLocation {
+    const id = this.resolveContainer(path)
+    if (id < 0) { fail("BAD_PATH", "A patch location must refer to an object or array") }
+    return this.locationOf(id)
+  }
+
   /** Resolve the parent once when preparing several fields on the same typed object. */
   public prepareObject (path: string): PreparedObject | undefined {
-    this.checkPreparation()
-    if (typeof path !== "string") { fail("BAD_PATH", "Cannot prepare an object: path must be a string") }
-    const t = this.nodes
-    if (t.root < 0) { return undefined }
-    let parent = t.root
-    if (path !== "") {
-      const r = this.resolved
-      resolvePath(t, this.types, path, false, r)
-      parent = t.kid(r.parent, r.pos)
-    }
-    if (parent < 0 || t.kind[parent] !== TYPED_NODE) { return undefined }
+    const parent = this.resolveContainer(path)
+    if (parent < 0 || this.nodes.kind[parent] !== TYPED_NODE) { return undefined }
     const object = {} as PreparedObject
     const handles = this.objectHandles ??= new WeakMap()
     handles.set(object, this.addressOf(parent))
@@ -318,8 +391,7 @@ export class PatchEncoder {
   }
 
   private addressOf (parent: number): ObjectAddress {
-    const identities = this.nodes.identities ??= []
-    return { identity: identities[parent] ??= {}, parent }
+    return { identity: this.locationOf(parent), parent }
   }
 
   private registerPreparedField (address: ObjectAddress, pos: number): PreparedField {
@@ -327,6 +399,60 @@ export class PatchEncoder {
     const handles = this.handles ??= new WeakMap()
     handles.set(field, { identity: address.identity, parent: address.parent, pos })
     return field
+  }
+
+  /** Queue direct and pointer operations in wire order. No shared writer is held between calls. */
+  public beginBatch (): PatchBatch {
+    this.checkPreparation()
+    return createBatch((ops, locations, keys, values, old) => {
+      this.enter("encode batch", true)
+      const w = acquireWriter()
+      try {
+        this.lastParent = -1
+        if (this.sessionCheck) { w.u8(this.epoch & EPOCH_MASK) }
+        const t = this.nodes
+        for (let i = 0; i < ops.length; i++) {
+          const op = ops[i]!
+          const value = values[i]
+          if (op < 0) { this.op(w, value as JsonPatch); continue }
+          const location = locations[i]
+          const parent = location?.index
+          if (!location || typeof parent !== "number" || !Number.isInteger(parent) || parent < 0 ||
+            parent >= t.nextId || t.identities?.[parent] !== location) {
+            fail("BAD_PATH", "Stale or foreign patch location")
+          }
+          const key = keys[i]!
+          const kind = t.kind[parent]
+          let pos: number
+          if (kind === MAP_NODE) {
+            if (typeof key !== "string") { fail("BAD_PATH", "Map keys must be strings") }
+            pos = t.slotOf(parent, key)
+          } else {
+            const size = t.size[parent]!
+            if (kind === ARRAY_NODE) {
+              pos = key === "-" && op === OP_ADD ? size : typeof key === "number" ? key : -1
+            } else {
+              pos = typeof key === "number" ? key : typeof key === "string" ? location.fields![key] ?? -1 : -1
+            }
+            if (!Number.isInteger(pos) || pos < 0 || pos >= size && !(pos === size && kind === ARRAY_NODE && op === OP_ADD)) {
+              fail("BAD_PATH", "Invalid patch location slot")
+            }
+          }
+          if (op !== OP_ADD) {
+            if (pos < 0 || t.kid(parent, pos) === ABSENT) { fail("BAD_PATH", "Missing patch location target") }
+            if (op === OP_REPLACE && old[i] === undefined && t.kid(parent, pos) === -1 &&
+              (typeof value === "number" || typeof value === "string" || typeof value === "boolean" || value === null)) {
+              this.writeScalar(w, parent, pos, value)
+              continue
+            }
+          }
+          this.edit(w, op, parent, pos, key as string, value, old[i])
+        }
+        const out = w.finish()
+        this.poisoned = false
+        return out
+      } finally { releaseWriter(); this.active = false }
+    })
   }
 
   /** Encode ordinary patches and handle-based scalar replacements in input order. */
@@ -362,6 +488,28 @@ export class PatchEncoder {
     const kind = typeof value
     if (value !== null && kind !== "number" && kind !== "string" && kind !== "boolean") {
       fail("UNSUPPORTED", "Prepared replacements require a defined scalar")
+    }
+    this.writeScalar(w, parent, pos, value)
+  }
+
+  private writeScalar (w: Writer, parent: number, pos: number, value: unknown): void {
+    if (typeof value === "number" && parent < 16384 && pos < INDEX_ESCAPE) {
+      this.poisoned = true
+      w.ensure(6)
+      const b = w.buf
+      let p = w.pos
+      if (parent === this.lastParent) { b[p++] = (OP_REPLACE << OP_SHIFT) | SAME_PARENT | pos }
+      else {
+        b[p++] = (OP_REPLACE << OP_SHIFT) | pos
+        if (parent < 128) { b[p++] = parent }
+        else { b[p++] = parent | 128; b[p++] = parent >> 7 }
+        this.lastParent = parent
+      }
+      if ((value >>> 0) !== value || value >= 256) { w.pos = p; w.num(value); return }
+      if (value < 128) { b[p++] = value }
+      else { b[p++] = UINT; b[p++] = value; b[p++] = 1 }
+      w.pos = p
+      return
     }
     this.writePatchHeader(w, OP_REPLACE, parent, pos)
 
@@ -463,11 +611,16 @@ export class PatchEncoder {
     resolvePath(t, this.types, path, base === OP_ADD, r)
     const parent = r.parent
     const pos = r.pos
-    if (pos < 0 && !wellFormed(r.key)) { badKey(r.key) }
-    const kind = t.kind[parent]
-    if (kind === ARRAY_NODE && base === OP_ADD && t.size[parent]! >= this.maxArrayLength) { tooLarge(t.size[parent]! + 1, this.maxArrayLength) }
     const oldValue = base === OP_ADD ? undefined : (patch as ReplacePatch | RemovePatch).oldValue
     const value = base === OP_REMOVE ? undefined : (patch as AddPatch | ReplacePatch).value
+    this.edit(w, base, parent, pos, r.key, value, oldValue)
+  }
+
+  private edit (w: Writer, base: number, parent: number, pos: number, key: string, value: unknown, oldValue: unknown): void {
+    const t = this.nodes
+    if (pos < 0 && !wellFormed(key)) { badKey(key) }
+    const kind = t.kind[parent]
+    if (kind === ARRAY_NODE && base === OP_ADD && t.size[parent]! >= this.maxArrayLength) { tooLarge(t.size[parent]! + 1, this.maxArrayLength) }
     const withOld = oldValue !== undefined
     const code = pos < 0 ? OP_ADD_KEY : withOld ? base + OP_OLD_OFFSET : base
 
@@ -475,7 +628,6 @@ export class PatchEncoder {
 
     this.poisoned = true
     if (pos < 0) {
-      const key = r.key
       const keyId = this.patchKey(w, key)
       this.create(w, value, parent, t.mapAppend(parent, key, keyId))
       return
@@ -652,11 +804,29 @@ export class PatchEncoder {
     w.binary(binaryBytes(v as ArrayBufferView | ArrayBufferLike))
   }
 
+  private locationOf (id: number): PatchLocation {
+    const t = this.nodes
+    const identities = t.identities ??= []
+    return identities[id] ??= Object.freeze({
+      index: id,
+      fields: t.kind[id] === TYPED_NODE ? this.types[t.type[id]!]!.fields : undefined,
+    }) as PatchLocation
+  }
+
+  private bindNode (value: object, id: number, parent: number, pos: number, listener: LocationListener): void {
+    const t = this.nodes
+    const location = this.locationOf(id)
+    const key = parent < 0 ? undefined : t.kind[parent] === ARRAY_NODE ? pos :
+      t.kind[parent] === MAP_NODE ? t.mapOf(parent).keys[pos]! : this.types[t.type[parent]!]!.props[pos]!
+    listener(value, location, parent < 0 ? undefined : t.identities![parent], key)
+  }
+
   /** @internal allocates a typed node and writes its header */
-  public typedNode (w: Writer, ti: number, props: number, parent: number, pos: number): number {
+  public typedNode (w: Writer, v: object, ti: number, props: number, parent: number, pos: number): number {
     const t = this.nodes
     const id = t.nextFree()
     t.init(id, TYPED_NODE, ti, props, parent, pos)
+    if (this.onBind) { this.bindNode(v, id, parent, pos, this.onBind) }
     w.typed(ti)
     return id
   }
@@ -670,7 +840,7 @@ export class PatchEncoder {
       }
       if (++type.uses >= COMPILE_AFTER && !type.interpreted) { type.create = compileCreate(type) }
     }
-    const id = this.typedNode(w, type.index, type.props.length, parent, pos)
+    const id = this.typedNode(w, v, type.index, type.props.length, parent, pos)
     const props = type.props
     for (let i = 0; i < props.length; i++) {
       this.create(w, readProp(v, props[i]!), id, i)
@@ -679,7 +849,7 @@ export class PatchEncoder {
 
   /** a typed object (K_PARTIAL) whose props are read only when for…in lists them */
   private createPartial (w: Writer, type: TypeInfo, v: object, parent: number, pos: number): void {
-    const id = this.typedNode(w, type.index, type.props.length, parent, pos)
+    const id = this.typedNode(w, v, type.index, type.props.length, parent, pos)
     const props = type.props
     const listed = listedProps(type, v)
     for (let i = 0; i < props.length; i++) {
@@ -693,6 +863,7 @@ export class PatchEncoder {
     const t = this.nodes
     const id = t.nextFree()
     t.init(id, ARRAY_NODE, 0, n, parent, pos)
+    if (this.onBind) { this.bindNode(v, id, parent, pos, this.onBind) }
     w.header(FIXARRAY, ARRAY, n)
     for (let i = 0; i < n; i++) {
       this.create(w, v[i], id, i)
@@ -713,6 +884,7 @@ export class PatchEncoder {
     const t = this.nodes
     const id = t.nextFree()
     t.init(id, MAP_NODE, 0, 0, parent, pos)
+    if (this.onBind) { this.bindNode(v, id, parent, pos, this.onBind) }
     w.header(FIXMAP, MAP, n)
     let written = 0
     for (const k in v) {

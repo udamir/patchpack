@@ -108,3 +108,16 @@ const otherInput = (input: unknown, what: string): Uint8Array => {
   const got = input === null ? "null" : typeof input === "object" ? Object.prototype.toString.call(input).slice(8, -1) : typeof input
   return fail("MALFORMED", `Cannot decode ${what}: bytes expected (a Uint8Array, Int8Array, Uint8ClampedArray, DataView, ArrayBuffer or SharedArrayBuffer), got ${got}`)
 }
+
+/** @internal Pair batches are caller-owned uint32 words. Validate through intrinsic getters. */
+export const checkWords = (words: Uint32Array, bytes?: Uint8Array): void => {
+  if (typedArrayName.call(words) !== "Uint32Array") { fail("INVALID_OPTION", "Expected Uint32Array words") }
+  if (typedLength.call(words) === 0) {
+    try { typedIncludes.call(words, 0) }
+    catch { fail("INVALID_OPTION", "Detached or out-of-bounds byte pair words") }
+  }
+  if (bytes !== undefined && (typedArrayName.call(bytes) !== "Uint8Array" ||
+    typedBuffer.call(bytes) === typedBuffer.call(words))) {
+    fail("INVALID_OPTION", "Expected a Uint8Array on a separate buffer")
+  }
+}

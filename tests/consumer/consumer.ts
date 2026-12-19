@@ -4,6 +4,8 @@ import {
   PatchEncoder, PatchDecoder, PatchPack, PatchpackError, applyDecodedPatches, encodeValue, decodeValue,
   type JsonPatch, type AddPatch, type ReplacePatch, type RemovePatch, type BinaryInput, type EncoderOptions,
   type DecoderOptions, type ValueOptions, type SnapshotOptions, type CodecStats, type TypeDef, type TypeDefs, type PatchpackErrorCode,
+  type PatchLocation, type PatchBatch, type LocationListener, type PairRegistry, type PairRegistryOptions,
+  type BytePairEncoder, type BytePairDecoder, type BytePairOptions,
   type JsonPatchOp, type PreparedField, type PreparedObject, type PreparedReplacement,
 } from "patchpack"
 import * as entry from "patchpack"
@@ -102,6 +104,11 @@ enc.reset({}, { strings: [] })
 type Shape<C> = Pick<C, keyof C>
 assertType<Equal<Shape<PatchEncoder>, {
   readonly stats: CodecStats
+  bindState: (state: unknown, onBind: LocationListener, options?: SnapshotOptions) => Uint8Array<ArrayBuffer>
+  location: (path: string) => PatchLocation
+  beginBatch: () => PatchBatch
+  createBytePairs: (options: PairRegistryOptions) => BytePairEncoder & PairRegistry
+  prepareBytePairs: (options: BytePairOptions) => BytePairEncoder
   reset: (state: unknown, options?: SnapshotOptions) => Uint8Array<ArrayBuffer>
   snapshot: (state: unknown, options?: SnapshotOptions) => Uint8Array<ArrayBuffer>
   prepareField: (path: string) => PreparedField | undefined
@@ -113,6 +120,8 @@ assertType<Equal<Shape<PatchEncoder>, {
 }>>()
 assertType<Equal<Shape<PatchDecoder>, {
   readonly stats: CodecStats
+  createBytePairs: (options: PairRegistryOptions) => BytePairDecoder & PairRegistry
+  prepareBytePairs: (options: BytePairOptions) => BytePairDecoder
   decodeState: <T = unknown>(input: BinaryInput) => T
   bindState: <T = unknown>(message: BinaryInput) => T
   applyBound: (message: BinaryInput, onChange?: (target: object, key: string | number) => void) => void
@@ -208,3 +217,15 @@ dec.applyBound(input, (target, key) => {
   assertType<Equal<typeof target, object>>()
   assertType<Equal<typeof key, string | number>>()
 })
+
+const addresses = new WeakMap<object, PatchLocation>()
+const bind: LocationListener = (value, address) => { addresses.set(value, address) }
+enc.bindState(state, bind)
+const batch = enc.beginBatch()
+batch.replaceAt(enc.location("/p"), 0, 123)
+batch.replaceAt(addresses.get(state.p)!, 0, 123)
+assertType<Equal<ReturnType<PatchBatch["finish"]>, Uint8Array<ArrayBuffer>>>()
+// @ts-expect-error a raw numeric ID cannot stand in for a live location
+batch.removeAt(1, "x")
+// @ts-expect-error the location brand is private
+batch.addAt({index: 1, fields: undefined}, "x", 5)

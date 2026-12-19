@@ -1,14 +1,14 @@
 {
   "name": "patchpack",
-  "version": "1.0.0",
-  "description": "Binary serializer for a state object and the JSON Patches that change it",
+  "version": "1.1.0",
+  "description": "Binary snapshots and compact JSON Patch streams for real-time state synchronization",
   "license": "MIT",
   "author": "Damir Yusipov",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/udamir/patchpack.git"
   },
-  "homepage": "https://github.com/udamir/patchpack#readme",
+  "homepage": "https://udamir.github.io/patchpack/",
   "bugs": {
     "url": "https://github.com/udamir/patchpack/issues"
   },

@@ -1,3 +1,5 @@
+import { PairLayout, IncrementalPairs } from "./codec/pairs"
+import type { PairRegistry, PairRegistryOptions, BytePairOptions, BytePairDecoder } from "./types"
 import {
   NULL, UNDEF, FALSE, TRUE, STR, UINT, NEGINT, FLOAT32, FLOAT64, TYPED, ARRAY, MAP, DATE,
   BINARY, DECLARED, FIXSTR, FIXTYPED, FIXARRAY, FIXMAP, FIXNEG, FIXSTR_MASK, FIX_COUNT_MASK, KEY_HOLE,
@@ -7,7 +9,7 @@ import {
 } from "./codec/tags"
 import { COMPILE_AFTER } from "./limits"
 import { Reader } from "./codec/reader"
-import { inputBytes } from "./codec/binary"
+import { inputBytes, checkWords } from "./codec/binary"
 import { decodeUtf8 } from "./codec/utf8"
 import { NodeTable, FREE, TYPED_NODE, MAP_NODE, ARRAY_NODE, ABSENT, tooDeep } from "./schema/nodes"
 import { KeyTable } from "./schema/keys"
@@ -340,6 +342,52 @@ export class PatchDecoder {
     }
   }
 
+  /** @experimental Incremental registrations follow live objects across array shifts. */
+  public createBytePairs (options: PairRegistryOptions): BytePairDecoder & PairRegistry {
+    if (this.nodes.refs) { fail("UNSUPPORTED", "Bound replicas require applyBound()") }
+    this.enter("prepare byte pairs")
+    try {
+      if (this.poisoned) { fail("POISONED", "Decode a snapshot before preparing byte pairs") }
+      const layout = new IncrementalPairs(this.nodes, this.types, options)
+      return layout.attach(this.pairCodec(layout), () => {
+        if (this.active) { this.enter("register byte pairs") }
+        if (this.poisoned) { fail("POISONED", "Decode a snapshot before registering byte pairs") }
+      })
+    } finally { this.active = false }
+  }
+
+  /** Decode ordered byte pairs into caller-owned storage without applying them. */
+  public prepareBytePairs (options: BytePairOptions): BytePairDecoder {
+    if (this.nodes.refs) { fail("UNSUPPORTED", "Bound replicas require applyBound()") }
+    this.enter("prepare byte pairs")
+    let layout: PairLayout
+    try {
+      if (this.poisoned) { fail("POISONED", "Decode a snapshot before preparing byte pairs") }
+      layout = new PairLayout(this.nodes, this.types, options)
+    } finally { this.active = false }
+    return this.pairCodec(layout)
+  }
+
+  private pairCodec (layout: PairLayout): BytePairDecoder {
+    let prefixValue: number | undefined
+    return {
+      get prefixValue () { return prefixValue },
+      decodeInto: (message, destination) => {
+        this.enter("byte pairs")
+        const r = this.reader
+        try {
+          layout.check(this.nodes)
+          this.begin(message)
+          checkWords(destination, r.buf)
+          const prefix = layout.readPrefix(r)
+          const count = layout.read(r, destination)
+          prefixValue = prefix
+          return count
+        } finally { this.end(r) }
+      },
+    }
+  }
+
   /** decodes a patch message (zero or more ops) and applies it to the schema */
   public decode (message: BinaryInput): JsonPatch[] {
     if (this.nodes.refs) { fail("UNSUPPORTED", "Bound replicas require applyBound()") }
@@ -348,7 +396,10 @@ export class PatchDecoder {
     try {
       this.begin(message)
       const out: JsonPatch[] = []
-      while (r.pos < r.end) { out.push(this.op()) }
+      while (r.pos < r.end) {
+        this.decodeIntegers(out)
+        if (r.pos < r.end) { out.push(this.op()) }
+      }
       this.poisoned = false
       return out
     } finally {
@@ -397,6 +448,40 @@ export class PatchDecoder {
 
   private trailing (n: number): never {
     return fail("MALFORMED", `Cannot decode ${this.reader.what}: ${n} trailing ${n === 1 ? "byte" : "bytes"}`)
+  }
+
+  // Consume a run of scalar replacements. On a structural edit, wider value
+  // or malformed input, resume at the tag with the ordinary parser.
+  private decodeIntegers (out: JsonPatch[]): void {
+    const r = this.reader
+    const t = this.nodes
+    const b = r.buf
+    while (r.pos < r.end) {
+      let p = r.pos
+      const tag = b[p++]!
+      const pos = tag & INDEX_MASK
+      if (tag >> OP_SHIFT !== OP_REPLACE || pos === INDEX_ESCAPE) { return }
+      let id = this.lastParent
+      if (!(tag & SAME_PARENT)) {
+        id = b[p++]!
+        if (id >= 128) {
+          const hi = b[p++]!
+          if (!(hi > 0 && hi < 128)) { return }
+          id = (id & 127) | hi << 7
+        }
+      }
+      if (t.kind[id] !== TYPED_NODE || pos >= t.size[id]! || t.kid(id, pos) !== -1) { return }
+      let value = b[p++]!
+      if (value === UINT && b[p]! >= 128 && b[p + 1] === 1) {
+        value = b[p]!
+        p += 2
+      } else if (!(value < 128)) { return }
+      const path = this.pathOf(id) + "/" + this.types[t.type[id]!]!.esc[pos]!
+      this.poisoned = true
+      out.push({ op: "replace", path, value })
+      this.lastParent = id
+      r.pos = p
+    }
   }
 
   private op (): JsonPatch

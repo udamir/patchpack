@@ -3,24 +3,42 @@ layout: home
 
 hero:
   name: PatchPack
-  text: Binary snapshots and patches
-  tagline: Synchronize a document with a snapshot and an ordered stream of compact updates.
+  text: Binary state sync
+  tagline: Send one snapshot, then stream the changes. Keep a client replica up to date over any ordered transport.
   actions:
     - theme: brand
-      text: Open YAML playground
-      link: /playground
+      text: Get started
+      link: /guide
     - theme: alt
-      text: Open game stream demo
+      text: Run the game demo
       link: /game-stream
     - theme: alt
-      text: Read the wire format
-      link: /spec
+      text: Try the YAML playground
+      link: /playground
 
 features:
-  - title: Compact patch streams
-    details: Use compact node and slot IDs, reuse map keys within a session, and batch multiple updates in one ordered message.
-  - title: Flexible state shapes
-    details: Use plain objects and arrays, or declare stable types to omit field names and prepare handles for frequent scalar updates.
-  - title: Direct client replay
-    details: Apply patches in place or read them as JSON Patch operations. Send a current snapshot when a client joins midstream.
+  - title: Start with JSON Patch
+    details: Use plain objects and arrays. Send add, replace and remove operations together in one ordered message.
+    link: /guide
+    linkText: Send your first update
+  - title: Update objects by location
+    details: Resolve a player once, then write coordinates by field index. Mix those writes with spawns and removals in the same batch.
+    link: /api#direct-object-locations
+    linkText: Explore the 1.1 API
+  - title: Replay on the client
+    details: Apply updates in place or decode them into operations. Bring a late joiner up to date with a fresh snapshot.
+    link: /guide#joining-and-reconnecting
+    linkText: Manage a stream
+  - title: Choose a client
+    details: Compare JavaScript, C#, C++, Java, Dart and Swift implementations and check which targets have been tested.
+    link: /clients
+    linkText: Check client support
+  - title: Compare performance
+    details: See encoding and decoding times for 97 changes per frame, then explore how bandwidth affects a game with 4,096 objects.
+    link: /benchmarks
+    linkText: Read the measurements
+  - title: Implement the protocol
+    details: Follow a snapshot and its updates on the wire. Learn how node IDs, field slots and shared map keys work.
+    link: /spec
+    linkText: Read the wire format
 ---

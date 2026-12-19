@@ -1,0 +1,5 @@
+module CPatchPack {
+  header "../cpp/bridge.h"
+  link "patchpack"
+  export *
+}

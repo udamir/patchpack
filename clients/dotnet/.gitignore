@@ -1,0 +1,9 @@
+**/bin/
+**/obj/
+UnityDemo/Library/
+UnityDemo/Logs/
+UnityDemo/Temp/
+UnityDemo/UserSettings/
+UnityDemo/Builds/
+UnityDemo/*.sln
+UnityDemo/*.csproj

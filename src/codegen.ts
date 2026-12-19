@@ -16,7 +16,7 @@ import { MAX_CACHED, MAX_COMPILED_PEER_JSON } from "./limits"
 /** what generated encoder code calls back */
 interface EncoderHooks {
   /** allocates a typed node and writes its header; returns the node id */
-  typedNode (w: Writer, ti: number, props: number, parent: number, pos: number): number
+  typedNode (w: Writer, v: object, ti: number, props: number, parent: number, pos: number): number
   string (w: Writer, s: string): void
   /** create mode: a typed prop that is not a string or non-null object (an undefined-like one is marked absent) */
   propPrim (w: Writer, v: unknown, id: number, pos: number): void
@@ -109,7 +109,7 @@ const cached = <F>(key: string, type: TypeInfo, name: string, params: string, li
 
 /** @internal */
 export const compileCreate = (type: TypeInfo): CreateFn | null => cached(`c${type.index}:${JSON.stringify(type.props)}`, type, "create", "e, w, v, parent, pos", () => {
-  const lines = [`const id = e.typedNode(w, ${type.index}, ${type.props.length}, parent, pos)`, "let x"]
+  const lines = [`const id = e.typedNode(w, v, ${type.index}, ${type.props.length}, parent, pos)`, "let x"]
   type.props.forEach((p, i) => {
     lines.push(`x = v[${q(p)}]`)
     lines.push(`if (typeof x === "string") e.string(w, x); else if (typeof x === "number") w.num(x);`

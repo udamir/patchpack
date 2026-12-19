@@ -9,3 +9,4 @@ browser
 .DS_Store
 docs/.vitepress/cache/
 docs/.vitepress/.temp/
+/artifacts/

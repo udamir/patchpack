@@ -23,11 +23,86 @@ Use `decodeState()` and `decode()` on a separate decoder when you need the patch
 
 Try the [YAML playground](./playground.md) to inspect snapshots and patch payloads. See the [API reference](./api.md) for configuration and recovery, and the [wire format](./spec.md) for byte layouts.
 
+## Choose an update method
+
+| Workload | Start with |
+| --- | --- |
+| Occasional edits or dynamic keys | `encode(patch)` or `encode(patches)` using JSON Pointer paths |
+| One hot scalar on a declared object | `prepareField()` and `encodePrepared()` |
+| Movement mixed with spawns and removals | [Direct object locations](./api.md#direct-object-locations) and a reusable batch |
+| Two unsigned bytes per object, such as tile coordinates | [Prepared byte pairs](./api.md#prepared-byte-pairs) and caller-owned buffers |
+
+The location and byte-pair APIs are available in PatchPack 1.1 and later.
+
+## Frequent updates in 1.1
+
+Resolve the nested position once. The declared field order in `Position` lets you use slot 0 for `x` and slot 1 for `y`.
+
+### Server — encode a move
+
+```ts
+import { PatchEncoder } from "patchpack"
+
+const state = {
+  player: {
+    name: "Alice",
+    position: { x: 0, y: 0 },
+    stats: { health: 100, mana: 50 },
+  },
+}
+
+const encoder = new PatchEncoder({ types: { Position: ["x", "y"] } })
+const snapshot = encoder.reset(state)
+const location = encoder.location("/player/position")
+
+const position = state.player.position
+position.x = 12
+position.y = 7
+
+const batch = encoder.beginBatch()
+batch.replaceAt(location, 0, position.x)
+batch.replaceAt(location, 1, position.y)
+const update = batch.finish()
+```
+
+### Client — decode and apply the move
+
+```ts
+import { PatchDecoder } from "patchpack"
+
+const decoder = new PatchDecoder()
+type GameState = {
+  player: {
+    name: string
+    position: { x: number, y: number }
+    stats: { health: number, mana: number }
+  }
+}
+
+const replica = decoder.bindState<GameState>(snapshot)
+const position = replica.player.position
+console.log(position.x, position.y) // 0 0
+
+decoder.applyBound(update)
+console.log(position.x, position.y) // 12 7
+console.log(replica.player.stats.health) // 100
+```
+
+Reuse the batch after `finish()`. Replacing a container invalidates its location. Look up the replacement after encoding it. To register all objects automatically, use [the encoder callback](./api.md#direct-object-locations). Use separate sessions for different client views.
+
+## Joining and reconnecting
+
+1. Keep the authoritative state in your application. Encoding an operation updates the encoder’s tracking data. It does not update the source object for you.
+2. For a late joiner, call `encoder.snapshot(currentState)` with the state matching all encoded updates. Install the result with a fresh decoder and deliver only subsequent frames.
+3. For a missing or out-of-order frame, stop replay and request a current snapshot. If the sender has also lost its session, start again with `reset()` or `bindState()` and send the new snapshot to every affected receiver.
+
+A single encoded packet can go to multiple clients that share the same snapshot history and permissions. For a private inventory or fog of war, build the visible state before encoding. Keep a separate encoder and location table for each distinct stream.
+
 ## Browser script
 
-A script-tag build exposes the global `patchpack`:
+For a local build, load `browser/patchpack.min.js` from your application. The script exposes the global `patchpack`. To load the same bundle from a CDN, include this script in your page.
 ```html
-<script src="https://cdn.jsdelivr.net/npm/patchpack@1.0.0/browser/patchpack.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/patchpack@1.1.0/browser/patchpack.min.js"></script>
 ```
 
 ## Typed session example

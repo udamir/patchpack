@@ -25,6 +25,16 @@ export class TypeInfo {
   /** generated functions this type's table may still add to the shared cache */
   public readonly budget: CodeBudget
   // derived lazily: construction stays as cheap as reading the props
+  private _fields?: Readonly<Record<string, number>>
+  public get fields (): Readonly<Record<string, number>> {
+    if (!this._fields) {
+      const fields: Record<string, number> = Object.create(null)
+      for (let i = 0; i < this.props.length; i++) { fields[this.props[i]!] = i }
+      this._fields = Object.freeze(fields)
+    }
+    return this._fields
+  }
+
   private _esc: string[] | null
   private _index: Map<string, number> | null
 

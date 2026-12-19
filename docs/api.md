@@ -5,6 +5,7 @@
 - `reset(state, { types? })` starts a session: builds the schema from `state` and returns its snapshot. `types: false` leaves the declared types and strings out (the decoder must then be created with the same `types` and `strings`; the snapshot carries their fingerprint and a decoder with other declarations throws).
 - `snapshot(state, { types? })` returns a snapshot for a client that joins later. It does not change the schema and throws if `state` no longer matches it, so pass the state that the encoded patches produced. The first call behaves like `reset`.
 - `encode(patch | patch[])` encodes one patch, or several into one message, and applies them to the schema. Supported ops: `add`, `replace`, `remove`; `oldValue` of `replace` and `remove` is encoded too. Paths are JSON Pointers (RFC 6901: they start with `/`, `~0` and `~1` escapes; `-` appends to an array). As in RFC 6902, `replace` and `remove` need an existing target: an array index below the length, a map key or typed prop whose value is not `undefined`. The patch type is `JsonPatch` (`add`, `replace`, `remove`): fast-json-patch's `Operation[]` also allows `move`, `copy` and `test`, so it does not type-check as `encode`'s argument (at run time those ops throw `UNSUPPORTED`).
+- [`location(path)`](#direct-object-locations) returns a reusable batch location for an existing object or array.
 - `prepareField(path)` resolves an existing scalar slot on a typed object into an opaque handle. It returns `undefined` for an existing dynamic or container slot. A handle belongs to its encoder and follows the original object if its array position shifts. Removing the object or resetting the encoder invalidates the handle.
 - `prepareObject(path)` resolves one live typed object. Use its handle with `prepareObjectField(object, key)` to prepare multiple fields by their unescaped names without walking the path again. The empty path selects a typed root. A missing, absent, or container-valued field returns `undefined`. A stale or foreign object handle fails with `BAD_PATH`.
 - `encodePrepared(operations)` mixes ordinary patches and `{ field, value }` replacements in input order. Prepared values can be numbers, strings, booleans, or `null`. Use ordinary patches for additions, removals, structured values and old-value capture. The resulting frame uses the same wire format as `encode()`; stale handles fail with `BAD_PATH` and partial failures require a reset.
@@ -26,6 +27,142 @@ If `encode` throws after it has changed the schema (for example a `bigint` value
 - `stats` as on the encoder.
 
 `decodeState`, `decode` and `decodeValue` cannot be called on a decoder while one of them runs on it (`REENTRANT`): a setter on `Object.prototype` that a decoded map key's assignment calls (see Values) can call another decoder, not the same one. The value functions `decodeValue(bytes, options?)` and `PatchPack`'s `decode` decode with a decoder of their own when they are called that way while their shared one runs.
+
+## Direct object locations
+
+Call `encoder.location(path)` after `reset()` or `bindState()`. Pass a JSON Pointer to the **container**. The batch takes the field name or index separately.
+
+```ts
+import { PatchEncoder } from "patchpack"
+
+const encoder = new PatchEncoder()
+const snapshot = encoder.reset({
+  players: [{ name: "Alice", position: { x: 0, y: 0 } }],
+})
+const position = encoder.location("/players/0/position")
+const batch = encoder.beginBatch()
+batch.replaceAt(position, "x", 12)
+batch.replaceAt(position, "y", 7)
+const update = batch.finish()
+```
+
+- Use `location("")` for the root or `location("/players")` for the array. Escape `/` as `~1` and `~` as `~0` within a key.
+- Looking up a scalar, a missing container or a malformed pointer throws `BAD_PATH`. A missing or poisoned session throws `POISONED`.
+- Lookup sees the last encoded state. Finish a batch before looking up an object it adds. Repeated lookups of the same live container return the same location, including the one reported by the callback.
+
+### Register locations automatically
+
+Use `encoder.bindState(state, onBind, options?)` to capture a live address during the initial traversal. The same listener receives new containers when later patches add or replace a subtree. Store the location for each occurrence in the projection. Pass the location itself back to the encoder. Its numeric `index` alone cannot distinguish sessions or reused IDs.
+
+```ts
+import { PatchEncoder, PatchDecoder, type PatchLocation } from "patchpack"
+
+const encoder = new PatchEncoder({ types: { Player: ["x", "y"] } })
+const decoder = new PatchDecoder()
+const players = { alice: { x: 1, y: 2 } }
+const addresses = new WeakMap<object, PatchLocation>()
+const snapshot = encoder.bindState({ players }, (value, location) => {
+  addresses.set(value, location)
+})
+const client = decoder.bindState<{ players: Record<string, { x: number, y: number }> }>(snapshot)
+const batch = encoder.beginBatch()
+const alice = addresses.get(players.alice)!
+const x = alice.fields!["x"]!
+batch.replaceAt(alice, x, 12.5)
+const bob = { x: 8, y: 9 }
+batch.addAt(addresses.get(players)!, "bob", bob)
+decoder.applyBound(batch.finish())
+
+// Bob's address was reported while the first batch was encoded.
+batch.replaceAt(addresses.get(bob)!, "y", -3)
+batch.removeAt(addresses.get(players)!, "alice")
+decoder.applyBound(batch.finish())
+console.log(client.players["bob"]!.y) // -3
+```
+
+- The listener receives `(value, location, parentLocation, key)` in parent-first order. The root has no parent or key. Keys are raw property names or numeric array positions. Primitives, dates and binary values have no addresses. Values converted by `toJSON` bind the serialized containers.
+- The example assumes each object occurs once. If an object appears twice, store separate locations by parent and key. Use separate tables for different views. The listener runs synchronously during encoding. Do not mutate the source tree or reenter the encoder. If the callback throws, discard the failed session and its addresses.
+- Typed locations expose a frozen `fields` dictionary shared by instances of that type. Use a numeric slot or a raw declared name. Dynamic maps take raw string keys, including slashes and tildes. Arrays take numeric indices and accept `"-"` for append.
+- A location follows its object when an array shifts. Deletion or replacement invalidates the entire removed subtree. Reusing the same key or numeric node ID does not revive its handles. A fresh `bindState` or `reset` invalidates all previous locations. Plain `reset` also stops notifications. A join `snapshot` preserves live locations.
+- `beginBatch()` returns a reusable queue. Call `addAt(parent, key, value)`, `replaceAt(parent, key, value, oldValue?)`, `removeAt(parent, key, oldValue?)` and `patch(jsonPatch)` in the desired order. `length` counts queued operations and `clear()` discards them. Queueing retains object references until `finish()`, which encodes in order and empties the queue even on error. Use the next batch for addresses created during that flush.
+- A failed operation after partial writes poisons the encoder. Reinstall a snapshot to recover. The encoder tracks the wire structure only. Keep the application state current separately for late joiners. Use `decode()` or `applyBound()` on existing clients without changing the protocol.
+
+## Prepared byte pairs
+
+For frequent updates to the same two fields, prepare a list of typed objects once per session. This skips building patch objects and parsing paths on each update. The wire still contains ordinary ordered replacements. Existing clients can use `decode` or `applyBound` without changes.
+
+```ts
+import { PatchEncoder, PatchDecoder } from "patchpack"
+
+const encoder = new PatchEncoder({
+  types: { World: ["units", "tick"], Unit: ["x", "y"] },
+})
+const decoder = new PatchDecoder()
+const snapshot = encoder.reset({
+  units: { a: { x: 0, y: 0 }, b: { x: 0, y: 0 } },
+  tick: 0,
+})
+decoder.decodeState(snapshot)
+const layout = {
+  paths: ["/units/a", "/units/b"],
+  fields: ["x", "y"],
+  prefix: "/tick",
+} as const
+const tx = encoder.prepareBytePairs(layout)
+const rx = decoder.prepareBytePairs(layout)
+
+// Allocate once. This example sends one update for object b.
+const moves = new Uint32Array(1)
+const bytes = new Uint8Array(tx.maxBytes(moves.length))
+const output = new Uint32Array(moves.length)
+moves[0] = 1 | (200 << 16) | (45 << 24)
+const length = tx.encodeInto(moves, bytes, 42)
+const count = rx.decodeInto(bytes.subarray(0, length), output)
+console.log(rx.prefixValue) // 42
+for (let i = 0; i < count; i++) {
+  const word = output[i]!
+  console.log(layout.paths[word & 65535], (word >>> 16) & 255, word >>> 24)
+  // /units/b 200 45
+}
+```
+
+- Supply 1–65,536 distinct object paths. Both named fields must be present scalars with matching slot positions across objects, in slots 0–14. The empty path selects a typed root.
+- Each word holds a local path index and two unsigned bytes. Check coordinates are integers in 0–255 **before** shifting. Bitwise packing discards excess bits. Wire addresses come from the snapshot. The receiver maps them back to its own path indices.
+- An optional prefix names a present scalar on a typed object in slots 0–14. If configured, pass an integer from 0 through 268,435,455 on every call. It comes first, followed by both fields for each input word in order, including repeated indices.
+- Use `tx.encode(moves, tick)` for a stable message. With `encodeInto`, reserve at least `maxBytes(count)` and send only the returned length. Wait for the transport to finish reading before reusing storage. Keep byte and word buffers separate.
+- `decodeInto` requires an unbound decoder. It returns a word count and leaves application state untouched. Read only that many words. On failure discard partial output. The last successful prefix remains available.
+- Use `encodePrepared` or `encode` and ordinary `decode` for mixed frames, old values, other numeric ranges and structural edits. A failed pair decode leaves the session available to retry the same frame with `decode`. Prepare both layouts again after a reset, new snapshot or structural change. Stale layouts throw `BAD_PATH`.
+
+### Incremental registration (experimental)
+
+Use `createBytePairs({ fields, prefix? })` when objects frequently enter and leave a stream. Each side registers its own local indexes. Register a new object only after processing the frame that introduces it.
+
+```ts
+import { PatchEncoder, PatchDecoder } from "patchpack"
+
+const encoder = new PatchEncoder({ types: { Unit: ["x", "y"] } })
+const decoder = new PatchDecoder()
+decoder.decodeState(encoder.reset({ units: {} }))
+const options = { fields: ["x", "y"] } as const
+const tx = encoder.createBytePairs(options)
+const rx = decoder.createBytePairs(options)
+
+const join = encoder.encode({ op: "add", path: "/units/a", value: { x: 0, y: 0 } })
+decoder.decode(join)
+tx.register(0, "/units/a")
+rx.register(0, "/units/a")
+
+const packet = tx.encode(Uint32Array.of(0 | (12 << 16) | (7 << 24)))
+const result = new Uint32Array(1)
+console.log(rx.decodeInto(packet, result)) // 1 pair
+
+tx.unregister(0)
+rx.unregister(0)
+tx.dispose()
+rx.dispose()
+```
+
+A registration follows the object across array shifts. Replacing or removing the object invalidates its registration while unrelated objects keep theirs. Register replacements again even when the path stays the same. Recreate the registry after a session reset, a new snapshot or an invalidated prefix. Call `dispose()` when finished.
 
 ## `applyDecodedPatches(state, patches)`
 

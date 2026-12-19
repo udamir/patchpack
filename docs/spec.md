@@ -14,7 +14,7 @@ Transport supplies message boundaries. Each API call produces one byte array. A 
 
 - `uvar` is a canonical unsigned LEB128 integer below 2⁵³. Each byte holds seven data bits, least significant group first. The high bit signals continuation. A varint uses at most eight bytes. The last byte must be nonzero in a multi-byte encoding, and the eighth byte must be below `0x10`.
 - `f32` and `f64` are IEEE 754 floats in little-endian order.
-- `utf8` is a `uvar` byte count followed by that many UTF-8 bytes. `0xNN` denotes a hexadecimal byte.
+- `utf8` is an inline string with a short tag (`0x80`–`0x9F`) or `0xC4` followed by a `uvar` byte count, then the UTF-8 bytes. `0xNN` denotes a hexadecimal byte.
 
 ## Value types
 
