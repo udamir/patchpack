@@ -1,6 +1,6 @@
 # PatchPack
 
-<a href="https://www.npmjs.com/package/patchpack"><img alt="Monthly npm downloads" src="https://img.shields.io/npm/dm/patchpack"></a> <img alt="npm type definitions" src="https://img.shields.io/npm/types/patchpack"> <img alt="GitHub" src="https://img.shields.io/npm/l/patchpack">
+<img alt="npm" src="https://img.shields.io/npm/v/patchpack"> <a href="https://www.npmjs.com/package/patchpack"><img alt="Monthly npm downloads" src="https://img.shields.io/npm/dm/patchpack"></a> <img alt="npm type definitions" src="https://img.shields.io/npm/types/patchpack"> <img alt="GitHub" src="https://img.shields.io/npm/l/patchpack">
 
 [Documentation](https://udamir.github.io/patchpack/) · [Demo](https://udamir.github.io/patchpack/game-stream) · [API](https://udamir.github.io/patchpack/api) · [Clients](https://udamir.github.io/patchpack/clients) · [Benchmarks](https://udamir.github.io/patchpack/benchmarks)
 
