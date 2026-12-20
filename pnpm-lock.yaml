@@ -212,6 +212,9 @@ importers:
       fast-json-patch:
         specifier: 3.1.2
         version: 3.1.2
+      github-buttons:
+        specifier: 2.33.1
+        version: 2.33.1
       publint:
         specifier: 0.3.25
         version: 0.3.25
@@ -1602,6 +1605,9 @@ packages:
   get-caller-file@2.0.5:
     resolution: {integrity: sha512-DyFP3BM/3YHTQOCUL/w0OZHR0lpKeGrxotcHWcqNEdnltqFwXVfhEBQ94eIo34AfQpo0rGki4cyIiftY06h2Fg==}
     engines: {node: 6.* || 8.* || >= 10.*}
+
+  github-buttons@2.33.1:
+    resolution: {integrity: sha512-T0yhQKV/qicsr4IH1Cwa7Oy0L9Q/nsG5m2OftH88+Sq9Ub+1chjnhl4D8bFN2RlB3s63IJv4zEqcF2vgO5TJiw==}
 
   has-flag@4.0.0:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
@@ -3185,6 +3191,8 @@ snapshots:
     optional: true
 
   get-caller-file@2.0.5: {}
+
+  github-buttons@2.33.1: {}
 
   has-flag@4.0.0: {}
 
